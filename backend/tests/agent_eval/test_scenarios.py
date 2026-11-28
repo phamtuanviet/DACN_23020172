@@ -15,6 +15,7 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
+from langchain_openai.chat_models import _client_utils
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +33,7 @@ from app.db.enums import (
 from app.db.models.agent import AgentProposal, ToolCallLog
 from app.db.models.appointments import Appointment
 from app.db.models.waitlist import WaitlistEntry
+from app.modules.agent import llm as llm_module
 from app.modules.agent import service as agent_service
 from app.modules.agent.llm import build_chat_model
 from app.modules.appointments.codes import new_appointment_code
@@ -270,6 +272,11 @@ async def test_scenario(
     ids = await build_eval_clinic(db)
     await _seed_appointments(db, scenario.get("appointments", []), ids)
     await _seed_waitlist(db, scenario.get("waitlist", []), ids, clock.at)
+    # Mỗi test một event loop mới: bỏ mô hình đã cache và client HTTP async mà langchain_openai
+    # dùng chung cho mọi ChatOpenAI (lru_cache), vì client gắn với loop của test trước (đã đóng)
+    # và lượt chat sẽ sập "Event loop is closed". Server chỉ có một loop nên không cần.
+    llm_module._cache.clear()
+    _client_utils._cached_async_httpx_client.cache_clear()
     use_agent(app, build_chat_model(eval_settings), eval_settings)
     patient = ids[scenario.get("patient", "lan")]
     headers = bearer(patient, UserRole.PATIENT, issued_at=clock.at)
