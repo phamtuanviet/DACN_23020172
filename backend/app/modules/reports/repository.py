@@ -11,9 +11,10 @@ from sqlalchemy import ColumnElement, Date, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timeutil import clinic_tz
-from app.db.enums import AppointmentStatus, Channel
+from app.db.enums import AppointmentStatus, Channel, OfferStatus
 from app.db.models.appointments import Appointment, Review
 from app.db.models.users import Doctor, User
+from app.db.models.waitlist import SlotOffer
 
 
 async def review_exists(session: AsyncSession, appointment_id: int) -> bool:
@@ -93,3 +94,34 @@ async def doctor_names(session: AsyncSession, with_ids: Sequence[int]) -> dict[i
         .where(or_(active, User.id.in_(with_ids)) if with_ids else active)
     )
     return {doctor_id: name for doctor_id, name in (await session.execute(stmt)).all()}
+
+
+# ---------------------------------------------------------------------------- phần mở rộng P3
+async def offers_accepted(session: AsyncSession, start: datetime, end: datetime) -> int:
+    """Lời mời của danh sách chờ được nhận (đặt thành lịch) trong [start, end)."""
+    stmt = select(func.count()).where(
+        SlotOffer.status == OfferStatus.ACCEPTED,
+        SlotOffer.decided_at >= start,
+        SlotOffer.decided_at < end,
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
+async def confirmation_counts(
+    session: AsyncSession, start: datetime, end: datetime
+) -> tuple[int, int]:
+    """(Số lịch đã xác nhận tham dự, số lịch không bị hủy) có giờ khám trong [start, end)."""
+    stmt = select(
+        func.count().filter(Appointment.attendance_confirmed_at.is_not(None)), func.count()
+    ).where(_starts_in(start, end), Appointment.status != AppointmentStatus.CANCELLED)
+    confirmed, total = (await session.execute(stmt)).one()
+    return int(confirmed), int(total)
+
+
+async def booked_between(
+    session: AsyncSession, start: datetime, end: datetime
+) -> list[Appointment]:
+    stmt = select(Appointment).where(
+        _starts_in(start, end), Appointment.status == AppointmentStatus.BOOKED
+    )
+    return list((await session.execute(stmt)).scalars())

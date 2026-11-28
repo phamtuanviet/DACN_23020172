@@ -4,6 +4,7 @@ Phân quyền lớp 1 ở router chặn trước khi chạm database, nên test 
 """
 
 import re
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,9 +13,11 @@ from app.core.config import Environment, Settings
 from app.core.security import CurrentUser, get_current_user
 from app.db.enums import UserRole
 from app.main import create_app
+from tests.conftest import TEST_NOW
 
-PATIENT = CurrentUser(id=1, role=UserRole.PATIENT, full_name="Lan")
-DOCTOR = CurrentUser(id=2, role=UserRole.DOCTOR, full_name="Minh")
+TOKEN_EXPIRES = TEST_NOW + timedelta(minutes=30)
+PATIENT = CurrentUser(id=1, role=UserRole.PATIENT, full_name="Lan", expires_at=TOKEN_EXPIRES)
+DOCTOR = CurrentUser(id=2, role=UserRole.DOCTOR, full_name="Minh", expires_at=TOKEN_EXPIRES)
 ADMIN_ONLY = "/api/v1/admin"
 
 
@@ -65,7 +68,7 @@ def test_booking_without_token_returns_401(client: TestClient) -> None:
     assert client.post("/api/v1/appointments", json={}).status_code == 401
 
 
-ADMIN = CurrentUser(id=3, role=UserRole.ADMIN, full_name="Hà")
+ADMIN = CurrentUser(id=3, role=UserRole.ADMIN, full_name="Hà", expires_at=TOKEN_EXPIRES)
 APPOINTMENT_ROUTES = _routes("/api/v1/appointments")
 # Vai trò bị router chặn (lớp 1) ở từng route lịch hẹn (docs mục 4.6, 8.2)
 APPOINTMENT_FORBIDDEN = [
@@ -80,12 +83,20 @@ APPOINTMENT_FORBIDDEN = [
     ("PATCH", "/api/v1/appointments/1/note", ADMIN),  # quản trị chỉ xem ghi chú (docs mục 4.6)
     ("POST", "/api/v1/appointments/1/review", DOCTOR),  # chỉ bệnh nhân đánh giá (FR-RPT-02)
     ("POST", "/api/v1/appointments/1/review", ADMIN),
+    # P3: xác nhận tham dự, mã check-in, thứ tự chờ chỉ dành cho chủ lịch
+    ("POST", "/api/v1/appointments/1/attendance", DOCTOR),
+    ("POST", "/api/v1/appointments/1/attendance", ADMIN),
+    ("GET", "/api/v1/appointments/1/checkin-code", DOCTOR),
+    ("GET", "/api/v1/appointments/1/checkin-code", ADMIN),
+    ("GET", "/api/v1/appointments/1/queue", DOCTOR),
+    ("GET", "/api/v1/appointments/1/queue", ADMIN),
 ]
 
 
 def test_appointment_routes_are_discovered() -> None:
-    # đặt, của tôi, chi tiết, đổi, hủy, đổi trạng thái, ghi chú sau khám, đánh giá
-    assert len(APPOINTMENT_ROUTES) == 8
+    # đặt, của tôi, chi tiết, đổi, hủy, đổi trạng thái, ghi chú sau khám, đánh giá;
+    # P3: xác nhận tham dự, mã check-in, thứ tự chờ
+    assert len(APPOINTMENT_ROUTES) == 11
 
 
 @pytest.mark.parametrize(("method", "path"), APPOINTMENT_ROUTES)
@@ -158,3 +169,56 @@ def test_doctor_routes_are_for_doctors_only(
     )
     assert response.status_code == 403
     assert response.json()["code"] == "FORBIDDEN"
+
+
+# ---------------------------------------------------------------------------- phần mở rộng P3
+WAITLIST_ROUTES = _routes("/api/v1/waitlist")
+
+
+def test_waitlist_routes_are_discovered() -> None:
+    assert len(WAITLIST_ROUTES) == 5  # đăng ký, của tôi, hủy, nhận lời mời, bỏ qua lời mời
+
+
+@pytest.mark.parametrize(("method", "path"), WAITLIST_ROUTES)
+def test_waitlist_route_without_token_returns_401(
+    client: TestClient, method: str, path: str
+) -> None:
+    response = client.request(method, path, json={})
+    assert response.status_code == 401
+    assert response.json()["code"] == "UNAUTHENTICATED"
+
+
+@pytest.mark.parametrize(("method", "path"), WAITLIST_ROUTES)
+@pytest.mark.parametrize("user", [DOCTOR, ADMIN], ids=["doctor", "admin"])
+def test_waitlist_routes_are_for_patients_only(
+    client: TestClient, method: str, path: str, user: CurrentUser
+) -> None:
+    """Danh sách chờ chỉ dành cho bệnh nhân; quản trị không đăng ký hộ (docs mục 4.6)."""
+    client.app.dependency_overrides[get_current_user] = lambda: user  # type: ignore[attr-defined]
+    response = client.request(method, path, json={})
+    assert response.status_code == 403
+    assert response.json()["code"] == "FORBIDDEN"
+
+
+def test_event_stream_requires_login(client: TestClient) -> None:
+    response = client.get("/api/v1/events")
+    assert response.status_code == 401
+    assert response.json()["code"] == "UNAUTHENTICATED"
+
+
+PUBLIC_P3 = [
+    ("POST", "/api/v1/attendance/view"),
+    ("POST", "/api/v1/attendance/confirm"),
+    ("POST", "/api/v1/attendance/decline"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), PUBLIC_P3)
+def test_attendance_links_work_without_login_but_need_a_signed_token(
+    client: TestClient, method: str, path: str
+) -> None:
+    """Trang mở từ email không cần đăng nhập (UC23); token sai bị từ chối trước khi chạm database
+    (BR-13), không lộ lý do."""
+    response = client.request(method, path, json={"token": "A1.1.1790000000.SAITOKEN"})
+    assert response.status_code == 400
+    assert response.json()["code"] == "LINK_INVALID"

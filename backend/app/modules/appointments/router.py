@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Request, status
 
 from app.core.db import SessionDep
-from app.core.ratelimit import appointment_write_limit
+from app.core.ratelimit import appointment_write_limit, attendance_limit
 from app.core.security import (
     ActorDep,
     AdminActorDep,
@@ -22,12 +22,15 @@ from app.core.security import (
 )
 from app.core.validation import MAX_ID, ReasonableDate, SafeText
 from app.db.enums import AppointmentStatus, Channel
+from app.modules.appointments.risk import RiskLevel
 from app.modules.appointments.schemas import (
     AdminAppointmentOut,
     AdminAppointmentPage,
     AppointmentDetail,
     AppointmentOut,
     AppointmentPage,
+    AttendanceRequest,
+    AttendanceView,
     AttentionRequest,
     BookRequest,
     CancelRequest,
@@ -55,6 +58,7 @@ PageSizeQuery = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 appointments_router = APIRouter(prefix="/appointments", tags=["appointments"])
 doctor_router = APIRouter(prefix="/doctor", tags=["doctor"])
 admin_router = APIRouter(prefix="/admin/appointments", tags=["admin-appointments"])
+attendance_router = APIRouter(prefix="/attendance", tags=["attendance"])
 
 
 @appointments_router.post("", status_code=status.HTTP_201_CREATED)
@@ -153,6 +157,50 @@ async def save_appointment_note(
     return await service.save_note(actor, appointment_id, body)
 
 
+@appointments_router.post("/{appointment_id}/attendance")
+@appointment_write_limit
+async def confirm_attendance(
+    request: Request,
+    appointment_id: IdPath,
+    actor: PatientActorDep,
+    service: AppointmentServiceDep,
+) -> AppointmentOut:
+    """Bệnh nhân xác nhận sẽ đến khi đã đăng nhập (P3, UC23, FR-ATT-02); bấm lại không ghi thêm.
+    Lỗi: FORBIDDEN (403), INVALID_TRANSITION khi lịch không còn Đã đặt hoặc đã tới giờ khám (409).
+    """
+    return await service.confirm_attendance(actor, appointment_id)
+
+
+# ---------------------------------------------------------------------------- liên kết trong email
+@attendance_router.post("/view")
+@attendance_limit
+async def attendance_view(
+    request: Request, body: AttendanceRequest, service: AppointmentServiceDep
+) -> AttendanceView:
+    """Trang mở từ nút trong email nhắc (P3, UC23): chỉ đọc, không ghi gì. Không cần đăng nhập;
+    token có chữ ký, hết hạn lúc bắt đầu khám, hỏng khi lịch đổi giờ (BR-13). Token đi trong body
+    để không nằm trong URL, log truy cập. Lỗi: LINK_INVALID (400), RATE_LIMITED (429)."""
+    return await service.attendance_view(body.token)
+
+
+@attendance_router.post("/confirm")
+@attendance_limit
+async def attendance_confirm(
+    request: Request, body: AttendanceRequest, service: AppointmentServiceDep
+) -> AttendanceView:
+    """Nút "Tôi sẽ đến": ghi thời điểm xác nhận đúng một lần (AC-25)."""
+    return await service.attendance_confirm(body.token)
+
+
+@attendance_router.post("/decline")
+@attendance_limit
+async def attendance_decline(
+    request: Request, body: AttendanceRequest, service: AppointmentServiceDep
+) -> AttendanceView:
+    """Nút "Không đến được": hủy lịch như UC07, vẫn theo mốc 2 giờ (CHANGE_DEADLINE_PASSED)."""
+    return await service.attendance_decline(body.token)
+
+
 # ---------------------------------------------------------------------------- bác sĩ
 @doctor_router.get("/schedule")
 async def doctor_schedule(
@@ -179,11 +227,20 @@ async def admin_list_appointments(
     q: Annotated[
         SafeText | None, Query(max_length=100, description="Mã lịch, họ tên, số điện thoại")
     ] = None,
+    confirmed: Annotated[
+        bool | None, Query(description="P3: đã (true) hoặc chưa (false) xác nhận tham dự")
+    ] = None,
+    risk: Annotated[
+        RiskLevel | None,
+        Query(description="P3: nhãn nguy cơ vắng mặt; chỉ xét lịch Đã đặt sắp tới"),
+    ] = None,
     page: PageQuery = 1,
     page_size: PageSizeQuery = 20,
 ) -> AdminAppointmentPage:
     """Mọi lịch hẹn, có lọc, xếp theo giờ khám (FR-ADM-03). `needs_attention=true` là hàng chờ
-    lịch cần xử lý (FR-ADM-04). Đổi, hủy, đổi trạng thái dùng endpoint `/appointments/{id}/…`."""
+    lịch cần xử lý (FR-ADM-04). Đổi, hủy, đổi trạng thái dùng endpoint `/appointments/{id}/…`.
+    Lịch Đã đặt sắp tới kèm nhãn nguy cơ vắng mặt và lý do (P3, FR-ATT-03); `risk=HIGH` cùng
+    `confirmed=false` là danh sách cần gọi điện (FR-ATT-04)."""
     return await service.list_for_admin(
         actor,
         date_from=date_from,
@@ -193,6 +250,8 @@ async def admin_list_appointments(
         channel=channel,
         needs_attention=needs_attention,
         q=q,
+        confirmed=confirmed,
+        risk=risk,
         page=page,
         page_size=page_size,
     )
@@ -213,3 +272,4 @@ router = APIRouter()
 router.include_router(appointments_router)
 router.include_router(doctor_router)
 router.include_router(admin_router)
+router.include_router(attendance_router)

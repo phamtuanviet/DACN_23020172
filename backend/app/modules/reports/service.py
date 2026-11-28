@@ -5,7 +5,7 @@ Không biết về HTTP; nhận `Actor` thay vì request để web và Agent dù
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 import structlog
 from sqlalchemy.exc import IntegrityError
@@ -13,18 +13,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.actor import Actor
 from app.core.clock import Clock
+from app.core.config import Settings
 from app.core.db import transaction
 from app.core.errors import AppError, field_error, forbidden, violated_constraint
 from app.core.timeutil import local_datetime, to_local
 from app.db.enums import AppointmentStatus, Channel, UserRole
 from app.db.models.appointments import Review
+from app.modules.appointments.risk import RiskLevel
 from app.modules.appointments.schemas import ReviewOut
-from app.modules.appointments.service import review_out, reviewable_appointment
+from app.modules.appointments.service import no_show_risks, review_out, reviewable_appointment
 from app.modules.reports import repository as repo
 from app.modules.reports.schemas import (
     ChannelSplit,
     DayStats,
     DoctorStats,
+    ExtensionStats,
     Rates,
     ReviewCreate,
     StatsOut,
@@ -79,9 +82,10 @@ def _group[K](
 
 
 class ReportService:
-    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+    def __init__(self, session: AsyncSession, clock: Clock, settings: Settings) -> None:
         self._session = session
         self._clock = clock
+        self._settings = settings
 
     # ------------------------------------------------------------ đánh giá (UC20)
     async def create_review(
@@ -144,6 +148,7 @@ class ReportService:
             previous = await repo.counts_by_status(self._session, previous_start, start)
             channels = await repo.bookings_by_channel(self._session, start, end)
             names = await repo.doctor_names(self._session, sorted(by_doctor))
+            extension = await self._extension(actor, start, end, today)
 
         totals: dict[AppointmentStatus, int] = defaultdict(int)
         for counts in by_day.values():
@@ -171,4 +176,28 @@ class ReportService:
             channels=ChannelSplit(
                 web=channels.get(Channel.WEB, 0), agent=channels.get(Channel.AGENT, 0)
             ),
+            extension=extension,
+        )
+
+    async def _extension(
+        self, actor: Actor, start: datetime, end: datetime, today: date
+    ) -> ExtensionStats:
+        """Ô số liệu P3: khung lấp lại nhờ danh sách chờ, tỷ lệ xác nhận tham dự trong khoảng đang
+        xem; dự kiến vắng mặt ngày mai từ nhãn nguy cơ (FR-WL-03, FR-ATT-04). Chạy trong
+        transaction của người gọi."""
+        filled = await repo.offers_accepted(self._session, start, end)
+        confirmed, attended = await repo.confirmation_counts(self._session, start, end)
+        tomorrow = today + timedelta(days=1)
+        booked = await repo.booked_between(
+            self._session,
+            local_datetime(tomorrow, time(0)),
+            local_datetime(tomorrow + timedelta(days=1), time(0)),
+        )
+        risks = await no_show_risks(self._session, actor, booked, self._clock.now(), self._settings)
+        return ExtensionStats(
+            waitlist_filled=filled,
+            attendance_confirmed_rate=_ratio(confirmed, attended),
+            tomorrow_booked=len(booked),
+            tomorrow_expected_no_show=round(sum(r.probability for r in risks.values()), 2),
+            tomorrow_high_risk=sum(1 for r in risks.values() if r.level is RiskLevel.HIGH),
         )

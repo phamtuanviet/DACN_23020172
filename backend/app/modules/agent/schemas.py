@@ -10,6 +10,7 @@ from app.core.validation import no_nul
 from app.db.enums import ProposalStatus, ProposalType
 from app.modules.appointments.schemas import AppointmentOut
 from app.modules.scheduling.schemas import SlotOption
+from app.modules.waitlist.schemas import WaitlistEntryOut
 
 MAX_MESSAGE_LENGTH = 1000  # docs mục 6.6
 
@@ -107,10 +108,12 @@ class AgentStatus(BaseModel):
 
 
 class ConfirmOut(BaseModel):
-    """Kết quả xác nhận: cùng cấu trúc lịch hẹn của web, kèm trạng thái đề xuất (docs mục 6.4)."""
+    """Kết quả xác nhận: cùng cấu trúc lịch hẹn của web, kèm trạng thái đề xuất (docs mục 6.4).
+    Đề xuất WAITLIST (P3) trả lượt chờ vừa tạo thay cho lịch hẹn."""
 
     proposal: ProposalOut
-    appointment: AppointmentOut
+    appointment: AppointmentOut | None
+    waitlist: WaitlistEntryOut | None = Field(description="Đề xuất WAITLIST: lượt chờ vừa tạo")
 
 
 # ---------------------------------------------------------------------------- sự kiện SSE

@@ -8,8 +8,8 @@ FastAPI, modular monolith (docs mục 4). Python 3.12, quản lý gói bằng `u
 app/
 ├── main.py          create_app(): điểm vào duy nhất của HTTP
 ├── worker.py        tiến trình tác vụ nền (APScheduler)
-├── cli.py           lệnh quản trị: export-openapi, seed, seed-appointments, seed-reviews, create-admin,
-│                    import-catalog
+├── cli.py           lệnh quản trị: export-openapi, seed, seed-appointments, seed-reviews, seed-extension,
+│                    seed-demo-today, fit-no-show, create-admin, import-catalog
 ├── api/             router gốc /api/v1 và health check — chỉ ghép router, không có nghiệp vụ
 ├── core/            dùng chung: config, db, errors, logging, clock, security…
 ├── db/              Base, enum, model ORM (models/), seed
@@ -42,4 +42,7 @@ uv run python -m tests.perf.read_api --users 20 --duration 300  # đo API đọc
 uv run ruff check . && uv run mypy app    # lint, kiểm tra kiểu
 uv run alembic revision --autogenerate -m "mo ta"   # đọc lại file sinh ra trước khi commit
 uv run python -m app.cli --help
+uv run python -m app.cli seed-extension   # dữ liệu demo P3 trên database đã seed (sáng thứ Bảy kín, lịch hôm nay)
+uv run python -m app.cli seed-demo-today  # lịch hôm nay cho demo check-in; chạy lại trước buổi demo
+uv run python -m app.cli fit-no-show      # ước trọng số nguy cơ vắng mặt, in JSON cho NO_SHOW_WEIGHTS
 ```

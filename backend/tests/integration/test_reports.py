@@ -18,7 +18,13 @@ from app.db.models.appointments import Review
 from app.modules.reports.schemas import ReviewCreate
 from app.modules.reports.service import ReportService
 from tests.integration.conftest import MutableClock
-from tests.integration.factories import Clinic, add_appointment, bearer, build_clinic
+from tests.integration.factories import (
+    APP_SETTINGS,
+    Clinic,
+    add_appointment,
+    bearer,
+    build_clinic,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -136,7 +142,7 @@ async def test_only_the_owner_can_review(
 
     # Lớp 2: gọi thẳng service (như tool của Agent) với vai trò khác vẫn bị chặn; chính chủ lịch
     # qua kênh Agent cũng không được, vì LLM không được chấm thay bệnh nhân (BR-06)
-    service = ReportService(db, clock)
+    service = ReportService(db, clock, APP_SETTINGS)
     for actor in (
         Actor(clinic.doctor_ids[0], UserRole.DOCTOR, Channel.WEB),
         Actor(clinic.admin_id, UserRole.ADMIN, Channel.ADMIN),
@@ -399,7 +405,7 @@ async def test_stats_are_admin_only(
         assert response.status_code == 403
     assert (await app_client.get("/api/v1/admin/stats")).status_code == 401
 
-    service = ReportService(db, clock)
+    service = ReportService(db, clock, APP_SETTINGS)
     for actor in (
         Actor(clinic.patient_ids[0], UserRole.PATIENT, Channel.AGENT),
         Actor(clinic.doctor_ids[0], UserRole.DOCTOR, Channel.WEB),

@@ -21,6 +21,7 @@ from app.db.enums import (
 from app.db.models.appointments import Appointment, AppointmentHistory, Notification
 from app.db.models.catalog import Service
 from app.db.models.users import User
+from app.db.models.waitlist import SlotOffer, WaitlistEntry
 
 # Khóa advisory của job quét (agent dùng 4217): nhiều replica worker thì mỗi lượt chỉ một chạy.
 _JOB_LOCK = 4_218
@@ -93,6 +94,32 @@ async def email_row(session: AsyncSession, notification: Notification) -> EmailR
         )
         changed_by = (await session.execute(channel_stmt)).scalar_one_or_none()
     return EmailRow(row[0], bool(row[1]), row[2], row[3], changed_by)
+
+
+@dataclass(frozen=True, slots=True)
+class OfferEmailRow:
+    """Lời mời của danh sách chờ (P3): khung, dịch vụ, bác sĩ, trạng thái lúc gửi."""
+
+    offer: SlotOffer
+    patient_anonymized: bool
+    service_name: str
+    doctor_name: str
+
+
+async def offer_email_row(
+    session: AsyncSession, notification: Notification
+) -> OfferEmailRow | None:
+    doctor = aliased(User, name="doctor_user")
+    stmt = (
+        select(SlotOffer, User.anonymized_at.is_not(None), Service.name, doctor.full_name)
+        .join(WaitlistEntry, WaitlistEntry.id == SlotOffer.waitlist_entry_id)
+        .join(User, User.id == SlotOffer.patient_id)
+        .join(Service, Service.id == WaitlistEntry.service_id)
+        .join(doctor, doctor.id == SlotOffer.doctor_id)
+        .where(SlotOffer.id == notification.slot_offer_id)
+    )
+    row = (await session.execute(stmt)).one_or_none()
+    return OfferEmailRow(row[0], bool(row[1]), row[2], row[3]) if row else None
 
 
 async def insert_reminders(session: AsyncSession, now: datetime, ahead: timedelta) -> int:

@@ -9,15 +9,17 @@ from fastapi import APIRouter, Depends, Path, Query, Request, status
 
 from app.core.db import SessionDep
 from app.core.ratelimit import appointment_write_limit
-from app.core.security import AdminActorDep, ClockDep, PatientActorDep
+from app.core.security import AdminActorDep, ClockDep, PatientActorDep, SettingsDep
 from app.core.validation import MAX_ID, ReasonableDate
 from app.modules.appointments.schemas import ReviewOut
 from app.modules.reports.schemas import ReviewCreate, StatsOut
 from app.modules.reports.service import ReportService
 
 
-def get_report_service(session: SessionDep, clock: ClockDep) -> ReportService:
-    return ReportService(session, clock)
+def get_report_service(
+    session: SessionDep, clock: ClockDep, settings: SettingsDep
+) -> ReportService:
+    return ReportService(session, clock, settings)
 
 
 ReportServiceDep = Annotated[ReportService, Depends(get_report_service)]

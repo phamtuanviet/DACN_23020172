@@ -1722,6 +1722,56 @@
         }
       }
     },
+    "/api/v1/appointments/{appointment_id}/attendance": {
+      "post": {
+        "tags": [
+          "appointments"
+        ],
+        "summary": "Confirm Attendance",
+        "description": "Bệnh nhân xác nhận sẽ đến khi đã đăng nhập (P3, UC23, FR-ATT-02); bấm lại không ghi thêm.\nLỗi: FORBIDDEN (403), INVALID_TRANSITION khi lịch không còn Đã đặt hoặc đã tới giờ khám (409).",
+        "operationId": "confirm_attendance_api_v1_appointments__appointment_id__attendance_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "appointment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Appointment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppointmentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/doctor/schedule": {
       "get": {
         "tags": [
@@ -1791,7 +1841,7 @@
           "admin-appointments"
         ],
         "summary": "Admin List Appointments",
-        "description": "Mọi lịch hẹn, có lọc, xếp theo giờ khám (FR-ADM-03). `needs_attention=true` là hàng chờ\nlịch cần xử lý (FR-ADM-04). Đổi, hủy, đổi trạng thái dùng endpoint `/appointments/{id}/…`.",
+        "description": "Mọi lịch hẹn, có lọc, xếp theo giờ khám (FR-ADM-03). `needs_attention=true` là hàng chờ\nlịch cần xử lý (FR-ADM-04). Đổi, hủy, đổi trạng thái dùng endpoint `/appointments/{id}/…`.\nLịch Đã đặt sắp tới kèm nhãn nguy cơ vắng mặt và lý do (P3, FR-ATT-03); `risk=HIGH` cùng\n`confirmed=false` là danh sách cần gọi điện (FR-ATT-04).",
         "operationId": "admin_list_appointments_api_v1_admin_appointments_get",
         "security": [
           {
@@ -1919,6 +1969,42 @@
             "description": "Mã lịch, họ tên, số điện thoại"
           },
           {
+            "name": "confirmed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "P3: đã (true) hoặc chưa (false) xác nhận tham dự",
+              "title": "Confirmed"
+            },
+            "description": "P3: đã (true) hoặc chưa (false) xác nhận tham dự"
+          },
+          {
+            "name": "risk",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RiskLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "P3: nhãn nguy cơ vắng mặt; chỉ xét lịch Đã đặt sắp tới",
+              "title": "Risk"
+            },
+            "description": "P3: nhãn nguy cơ vắng mặt; chỉ xét lịch Đã đặt sắp tới"
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -2010,6 +2096,132 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminAppointmentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attendance/view": {
+      "post": {
+        "tags": [
+          "attendance"
+        ],
+        "summary": "Attendance View",
+        "description": "Trang mở từ nút trong email nhắc (P3, UC23): chỉ đọc, không ghi gì. Không cần đăng nhập;\ntoken có chữ ký, hết hạn lúc bắt đầu khám, hỏng khi lịch đổi giờ (BR-13). Token đi trong body\nđể không nằm trong URL, log truy cập. Lỗi: LINK_INVALID (400), RATE_LIMITED (429).",
+        "operationId": "attendance_view_api_v1_attendance_view_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attendance/confirm": {
+      "post": {
+        "tags": [
+          "attendance"
+        ],
+        "summary": "Attendance Confirm",
+        "description": "Nút \"Tôi sẽ đến\": ghi thời điểm xác nhận đúng một lần (AC-25).",
+        "operationId": "attendance_confirm_api_v1_attendance_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attendance/decline": {
+      "post": {
+        "tags": [
+          "attendance"
+        ],
+        "summary": "Attendance Decline",
+        "description": "Nút \"Không đến được\": hủy lịch như UC07, vẫn theo mốc 2 giờ (CHANGE_DEADLINE_PASSED).",
+        "operationId": "attendance_decline_api_v1_attendance_decline_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceView"
                 }
               }
             }
@@ -2975,10 +3187,547 @@
           }
         }
       }
+    },
+    "/api/v1/waitlist": {
+      "post": {
+        "tags": [
+          "waitlist"
+        ],
+        "summary": "Join Waitlist",
+        "description": "Đăng ký chờ khi điều kiện đã kín (P3, UC21, FR-WL-01). Đăng ký lại đúng điều kiện cũ thì trả\nlượt cũ. Lỗi: WAITLIST_NOT_NEEDED kèm `details.slots` khi vẫn còn khung, WAITLIST_LIMIT khi đã\ncó 3 lượt chờ (409); BOOKING_WINDOW, DOCTOR_SERVICE_MISMATCH (400).",
+        "operationId": "join_waitlist_api_v1_waitlist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaitlistJoin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistEntryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/waitlist/me": {
+      "get": {
+        "tags": [
+          "waitlist"
+        ],
+        "summary": "My Waitlist",
+        "description": "Lượt chờ đang hiệu lực, kèm lời mời đang giữ khung (mục Đang chờ chỗ của Lịch của tôi).",
+        "operationId": "my_waitlist_api_v1_waitlist_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistMine"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/waitlist/{entry_id}/cancel": {
+      "post": {
+        "tags": [
+          "waitlist"
+        ],
+        "summary": "Cancel Waitlist Entry",
+        "description": "Hủy lượt chờ; lời mời đang giữ của nó kết thúc, khung được mời cho người kế tiếp.",
+        "operationId": "cancel_waitlist_entry_api_v1_waitlist__entry_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistEntryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/waitlist/offers/{offer_id}/accept": {
+      "post": {
+        "tags": [
+          "waitlist"
+        ],
+        "summary": "Accept Offer",
+        "description": "Đặt ngay từ lời mời (FR-WL-03): đặt như `POST /appointments`, bấm lại trả lịch đã đặt.\nLỗi: OFFER_EXPIRED kèm `details.offer_status` (409); lỗi của đặt lịch (SLOT_TAKEN,\nPATIENT_OVERLAP, MAX_ACTIVE_APPOINTMENTS…) giữ nguyên mã, kèm `details.offer_status`.",
+        "operationId": "accept_offer_api_v1_waitlist_offers__offer_id__accept_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "offer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Offer Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptOfferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppointmentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/waitlist/offers/{offer_id}/decline": {
+      "post": {
+        "tags": [
+          "waitlist"
+        ],
+        "summary": "Decline Offer",
+        "description": "Bỏ qua lời mời: lượt chờ vẫn còn cho các khung khác, khung được mời người kế tiếp.",
+        "operationId": "decline_offer_api_v1_waitlist_offers__offer_id__decline_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "offer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Offer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistEntryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/appointments/{appointment_id}/checkin-code": {
+      "get": {
+        "tags": [
+          "checkin"
+        ],
+        "summary": "Checkin Code",
+        "description": "Mã check-in có chữ ký của lịch Đã đặt, để giao diện vẽ QR (P3, FR-CHK-01). Mã chỉ hợp lệ\ntrong ngày khám. Lỗi: FORBIDDEN (403), INVALID_TRANSITION khi lịch không còn Đã đặt (409).",
+        "operationId": "checkin_code_api_v1_appointments__appointment_id__checkin_code_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "appointment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Appointment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckinCodeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/appointments/{appointment_id}/queue": {
+      "get": {
+        "tags": [
+          "checkin"
+        ],
+        "summary": "My Queue",
+        "description": "Thứ tự chờ và giờ vào dự kiến của lịch hôm nay đã check-in (P3, FR-CHK-04).",
+        "operationId": "my_queue_api_v1_appointments__appointment_id__queue_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "appointment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Appointment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/check-in/lookup": {
+      "post": {
+        "tags": [
+          "checkin"
+        ],
+        "summary": "Checkin Lookup",
+        "description": "Lễ tân quét QR hoặc gõ mã lịch (P3, UC22, FR-CHK-02): trả tóm tắt để đối chiếu. Check-in thật\ngọi `PATCH /appointments/{id}/status` với ARRIVED. Lỗi: CHECKIN_CODE_INVALID (400) khi mã sai\nchữ ký hoặc không phải của hôm nay; NOT_FOUND khi không có lịch hôm nay với mã gõ tay.",
+        "operationId": "checkin_lookup_api_v1_admin_check_in_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckinLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckinLookupOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/queue/display": {
+      "get": {
+        "tags": [
+          "checkin"
+        ],
+        "summary": "Queue Display",
+        "description": "Màn hình chờ công khai ở sảnh (P3, FR-CHK-04): đang khám và tối đa 5 lịch kế tiếp của mỗi\nbác sĩ, chỉ bằng 4 ký tự cuối của mã lịch; không họ tên, số điện thoại, lý do khám (AC-24).",
+        "operationId": "queue_display_api_v1_queue_display_get",
+        "parameters": [
+          {
+            "name": "doctor_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 1
+                  },
+                  "maxItems": 20
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Chỉ các bác sĩ này; bỏ trống là mọi bác sĩ hôm nay",
+              "title": "Doctor Id"
+            },
+            "description": "Chỉ các bác sĩ này; bỏ trống là mọi bác sĩ hôm nay"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "checkin"
+        ],
+        "summary": "Events",
+        "description": "Luồng tín hiệu làm mới cho người đã đăng nhập (P3, FR-CHK-03, docs mục 8.5):\nappointment.changed, queue.changed, offer.created, lọc theo vai trò. Sự kiện chỉ có loại và id;\nclient đọc lại dữ liệu qua API. Server đóng luồng khi access token hết hạn (tối đa 30 phút),\nhay chậm nhất khoảng một phút sau khi tài khoản bị khóa. Quá 3 luồng mỗi người: 429.",
+        "operationId": "events_api_v1_events_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/queue/display/events": {
+      "get": {
+        "tags": [
+          "checkin"
+        ],
+        "summary": "Display Events",
+        "description": "Luồng công khai cho màn hình chờ: chỉ `queue.changed` theo bác sĩ trong hôm nay.",
+        "operationId": "display_events_api_v1_queue_display_events_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AcceptOfferRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Lý do khám, tùy chọn, tối đa 500 ký tự"
+          }
+        },
+        "type": "object",
+        "title": "AcceptOfferRequest"
+      },
       "AdminAppointmentOut": {
         "properties": {
           "id": {
@@ -3030,6 +3779,19 @@
             "title": "Change Until",
             "description": "Hạn đổi, hủy trực tuyến của bệnh nhân (giờ khám − 2 giờ); rỗng khi không còn là lịch Đã đặt"
           },
+          "attendance_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed At",
+            "description": "Lúc bệnh nhân bấm “Tôi sẽ đến” (P3, UC23); rỗng khi chưa xác nhận hoặc lịch vừa đổi giờ"
+          },
           "patient": {
             "$ref": "#/components/schemas/PatientContact"
           },
@@ -3047,6 +3809,17 @@
               }
             ],
             "description": "Nguồn của lần gắn cờ gần nhất; rỗng khi chưa từng gắn cờ"
+          },
+          "no_show_risk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoShowRisk"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chỉ có ở lịch Đã đặt sắp tới (P3, FR-ATT-03)"
           }
         },
         "type": "object",
@@ -3061,9 +3834,11 @@
           "end_at",
           "can_change",
           "change_until",
+          "attendance_confirmed_at",
           "patient",
           "needs_attention",
-          "attention_source"
+          "attention_source",
+          "no_show_risk"
         ],
         "title": "AdminAppointmentOut"
       },
@@ -3219,6 +3994,19 @@
             "title": "Change Until",
             "description": "Hạn đổi, hủy trực tuyến của bệnh nhân (giờ khám − 2 giờ); rỗng khi không còn là lịch Đã đặt"
           },
+          "attendance_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed At",
+            "description": "Lúc bệnh nhân bấm “Tôi sẽ đến” (P3, UC23); rỗng khi chưa xác nhận hoặc lịch vừa đổi giờ"
+          },
           "reason": {
             "anyOf": [
               {
@@ -3309,6 +4097,7 @@
           "end_at",
           "can_change",
           "change_until",
+          "attendance_confirmed_at",
           "reason",
           "cancel_reason",
           "doctor_note",
@@ -3372,6 +4161,19 @@
             ],
             "title": "Change Until",
             "description": "Hạn đổi, hủy trực tuyến của bệnh nhân (giờ khám − 2 giờ); rỗng khi không còn là lịch Đã đặt"
+          },
+          "attendance_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed At",
+            "description": "Lúc bệnh nhân bấm “Tôi sẽ đến” (P3, UC23); rỗng khi chưa xác nhận hoặc lịch vừa đổi giờ"
           }
         },
         "type": "object",
@@ -3385,7 +4187,8 @@
           "start_at",
           "end_at",
           "can_change",
-          "change_until"
+          "change_until",
+          "attendance_confirmed_at"
         ],
         "title": "AppointmentOut"
       },
@@ -3430,6 +4233,118 @@
           "NO_SHOW"
         ],
         "title": "AppointmentStatus"
+      },
+      "AttendanceRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 10,
+            "pattern": "^[A-Za-z0-9.]+$",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "AttendanceRequest",
+        "description": "Token của liên kết trong email nhắc, đi trong body để không nằm trong URL (docs mục 5.10)."
+      },
+      "AttendanceView": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AppointmentStatus"
+          },
+          "service": {
+            "$ref": "#/components/schemas/ServiceRef"
+          },
+          "doctor": {
+            "$ref": "#/components/schemas/DoctorRef"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At"
+          },
+          "attendance_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed At"
+          },
+          "can_cancel": {
+            "type": "boolean",
+            "title": "Can Cancel",
+            "description": "Còn hủy trực tuyến được (trước giờ khám ít nhất 2 giờ)"
+          },
+          "change_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Until"
+          },
+          "checkin_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkin Code",
+            "description": "Mã QR check-in; rỗng khi lịch không còn Đã đặt"
+          },
+          "clinic_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clinic Phone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "status",
+          "service",
+          "doctor",
+          "start_at",
+          "end_at",
+          "attendance_confirmed_at",
+          "can_cancel",
+          "change_until",
+          "checkin_code",
+          "clinic_phone"
+        ],
+        "title": "AttendanceView",
+        "description": "Trang xác nhận tham dự mở từ email (UC23): không có họ tên, lý do khám, vì email có thể bị\nchuyển tiếp. Mã check-in để bệnh nhân đưa lễ tân quét (FR-CHK-01)."
       },
       "AttentionRequest": {
         "properties": {
@@ -3738,22 +4653,154 @@
         ],
         "title": "ChatRequest"
       },
+      "CheckinCodeOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "valid_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Valid On",
+            "description": "Chỉ dùng được trong ngày này (ngày khám)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "valid_on"
+        ],
+        "title": "CheckinCodeOut",
+        "description": "Mã check-in có chữ ký để giao diện vẽ QR (FR-CHK-01)."
+      },
+      "CheckinLookupOut": {
+        "properties": {
+          "appointment_id": {
+            "type": "integer",
+            "title": "Appointment Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AppointmentStatus"
+          },
+          "service": {
+            "$ref": "#/components/schemas/ServiceRef"
+          },
+          "doctor": {
+            "$ref": "#/components/schemas/DoctorRef"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At"
+          },
+          "patient_name": {
+            "type": "string",
+            "title": "Patient Name"
+          },
+          "attendance_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed At"
+          },
+          "checked_in_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked In At",
+            "description": "Lúc chuyển Đã đến, nếu đã check-in"
+          }
+        },
+        "type": "object",
+        "required": [
+          "appointment_id",
+          "code",
+          "status",
+          "service",
+          "doctor",
+          "start_at",
+          "end_at",
+          "patient_name",
+          "attendance_confirmed_at",
+          "checked_in_at"
+        ],
+        "title": "CheckinLookupOut",
+        "description": "Tóm tắt để lễ tân đối chiếu trước khi bấm Xác nhận đã đến (UC22 bước 2)."
+      },
+      "CheckinLookupRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 4,
+            "pattern": "^[A-Za-z0-9.\\-]+$",
+            "title": "Code",
+            "description": "Nội dung mã QR, hoặc mã lịch gõ tay (LH-YYMMDD-XXXX)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "CheckinLookupRequest"
+      },
       "ConfirmOut": {
         "properties": {
           "proposal": {
             "$ref": "#/components/schemas/ProposalOut"
           },
           "appointment": {
-            "$ref": "#/components/schemas/AppointmentOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppointmentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitlist": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitlistEntryOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Đề xuất WAITLIST: lượt chờ vừa tạo"
           }
         },
         "type": "object",
         "required": [
           "proposal",
-          "appointment"
+          "appointment",
+          "waitlist"
         ],
         "title": "ConfirmOut",
-        "description": "Kết quả xác nhận: cùng cấu trúc lịch hẹn của web, kèm trạng thái đề xuất (docs mục 6.4)."
+        "description": "Kết quả xác nhận: cùng cấu trúc lịch hẹn của web, kèm trạng thái đề xuất (docs mục 6.4).\nĐề xuất WAITLIST (P3) trả lượt chờ vừa tạo thay cho lịch hẹn."
       },
       "ConversationOut": {
         "properties": {
@@ -3808,6 +4855,17 @@
         ],
         "title": "DayOut"
       },
+      "DayPart": {
+        "type": "string",
+        "enum": [
+          "MORNING",
+          "AFTERNOON",
+          "EVENING",
+          "ANY"
+        ],
+        "title": "DayPart",
+        "description": "Buổi của lượt chờ; khoảng giờ cấu hình ở `scheduling.service.DAY_PARTS`."
+      },
       "DayStats": {
         "properties": {
           "total": {
@@ -3860,6 +4918,74 @@
           "OFF"
         ],
         "title": "DayStatus"
+      },
+      "DisplayDoctor": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "in_room": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Room",
+            "description": "4 ký tự cuối mã lịch đang khám"
+          },
+          "next": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Next",
+            "description": "Tối đa 5 mã rút gọn kế tiếp"
+          },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "in_room",
+          "next",
+          "waiting"
+        ],
+        "title": "DisplayDoctor",
+        "description": "Một cột của màn hình chờ: chỉ mã rút gọn, không họ tên, số điện thoại, lý do khám (AC-24)."
+      },
+      "DisplayOut": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "doctors": {
+            "items": {
+              "$ref": "#/components/schemas/DisplayDoctor"
+            },
+            "type": "array",
+            "title": "Doctors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "doctors"
+        ],
+        "title": "DisplayOut"
       },
       "DoctorAdminOut": {
         "properties": {
@@ -4404,6 +5530,52 @@
         ],
         "title": "EarliestOut"
       },
+      "ExtensionStats": {
+        "properties": {
+          "waitlist_filled": {
+            "type": "integer",
+            "title": "Waitlist Filled",
+            "description": "Khung được đặt lại nhờ lời mời của danh sách chờ (lời mời được nhận trong khoảng)"
+          },
+          "attendance_confirmed_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed Rate",
+            "description": "Lịch đã xác nhận tham dự / lịch không bị hủy có giờ khám trong khoảng; rỗng khi không có lịch nào"
+          },
+          "tomorrow_booked": {
+            "type": "integer",
+            "title": "Tomorrow Booked",
+            "description": "Số lịch Đã đặt ngày mai"
+          },
+          "tomorrow_expected_no_show": {
+            "type": "number",
+            "title": "Tomorrow Expected No Show",
+            "description": "Dự kiến số lịch vắng mặt ngày mai: tổng xác suất vắng mặt của các lịch đó"
+          },
+          "tomorrow_high_risk": {
+            "type": "integer",
+            "title": "Tomorrow High Risk",
+            "description": "Số lịch ngày mai có nhãn nguy cơ Cao"
+          }
+        },
+        "type": "object",
+        "required": [
+          "waitlist_filled",
+          "attendance_confirmed_rate",
+          "tomorrow_booked",
+          "tomorrow_expected_no_show",
+          "tomorrow_high_risk"
+        ],
+        "title": "ExtensionStats",
+        "description": "Ba ô số liệu của phần mở rộng P3 (FR-WL-03, FR-ATT-04)."
+      },
       "Gender": {
         "type": "string",
         "enum": [
@@ -4434,7 +5606,8 @@
           "CANCEL",
           "STATUS_CHANGE",
           "NOTE_UPDATE",
-          "FLAG"
+          "FLAG",
+          "CONFIRM_ATTENDANCE"
         ],
         "title": "HistoryAction"
       },
@@ -4557,6 +5730,17 @@
               }
             ],
             "title": "Needs Attention"
+          },
+          "attendance_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed"
           }
         },
         "type": "object",
@@ -4645,6 +5829,34 @@
         ],
         "title": "MeResponse"
       },
+      "NoShowRisk": {
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "probability": {
+            "type": "number",
+            "title": "Probability",
+            "description": "Xác suất vắng mặt ước tính, 0–1"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Lý do tính ra nhãn, quan trọng nhất trước"
+          }
+        },
+        "type": "object",
+        "required": [
+          "level",
+          "probability",
+          "reasons"
+        ],
+        "title": "NoShowRisk",
+        "description": "Nhãn nguy cơ vắng mặt kèm lý do (FR-ATT-03, BR-14): chỉ quản trị thấy, chỉ để ưu tiên gọi\nđiện xác nhận, không dùng cho quy tắc nào khác."
+      },
       "NoteRequest": {
         "properties": {
           "note": {
@@ -4667,6 +5879,57 @@
         ],
         "title": "NoteRequest",
         "description": "Ghi chú sau khám, tối đa 1.000 ký tự; gửi rỗng hoặc null để xóa (FR-DOC-03). Trường bắt\nbuộc: body thiếu `note` (gõ sai tên trường) bị từ chối thay vì âm thầm xóa ghi chú."
+      },
+      "OfferOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "doctor": {
+            "$ref": "#/components/schemas/DoctorRef"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "Hết giờ giữ khung; sau mốc này khung mời người khác"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "doctor",
+          "start_at",
+          "end_at",
+          "expires_at"
+        ],
+        "title": "OfferOut",
+        "description": "Lời mời giữ khung cho người chờ (BR-12)."
+      },
+      "OfferStatus": {
+        "type": "string",
+        "enum": [
+          "OFFERED",
+          "ACCEPTED",
+          "DECLINED",
+          "EXPIRED"
+        ],
+        "title": "OfferStatus"
       },
       "PastVisit": {
         "properties": {
@@ -4932,9 +6195,65 @@
         "enum": [
           "BOOK",
           "RESCHEDULE",
-          "CANCEL"
+          "CANCEL",
+          "WAITLIST"
         ],
         "title": "ProposalType"
+      },
+      "QueueOut": {
+        "properties": {
+          "appointment_id": {
+            "type": "integer",
+            "title": "Appointment Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AppointmentStatus"
+          },
+          "doctor": {
+            "$ref": "#/components/schemas/DoctorRef"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position",
+            "description": "0: đang khám; k ≥ 1: người thứ k đang chờ"
+          },
+          "estimated_start_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Start At",
+            "description": "Giờ vào dự kiến; rỗng khi đang khám"
+          },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting",
+            "description": "Số người đang ở hàng đợi của bác sĩ (kể cả người đang khám)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "appointment_id",
+          "status",
+          "doctor",
+          "position",
+          "estimated_start_at",
+          "waiting"
+        ],
+        "title": "QueueOut",
+        "description": "Thứ tự chờ của bệnh nhân (FR-CHK-04): chỉ có khi lịch hôm nay đã check-in."
       },
       "Rates": {
         "properties": {
@@ -5104,6 +6423,15 @@
         "title": "ReviewOut",
         "description": "Đánh giá của bệnh nhân cho một lịch Đã khám (FR-RPT-02). Bảng `reviews` do module reports\nghi; module này chỉ đọc để hiện trong chi tiết lịch."
       },
+      "RiskLevel": {
+        "type": "string",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ],
+        "title": "RiskLevel"
+      },
       "ScheduleAppointment": {
         "properties": {
           "id": {
@@ -5150,6 +6478,19 @@
           "has_note": {
             "type": "boolean",
             "title": "Has Note"
+          },
+          "attendance_confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attendance Confirmed At",
+            "description": "Bệnh nhân đã xác nhận sẽ đến (P3); bác sĩ không thấy nhãn nguy cơ vắng mặt"
           }
         },
         "type": "object",
@@ -5163,7 +6504,8 @@
           "end_at",
           "patient",
           "reason",
-          "has_note"
+          "has_note",
+          "attendance_confirmed_at"
         ],
         "title": "ScheduleAppointment",
         "description": "Một lịch trong lịch khám của bác sĩ: không có email, số điện thoại (docs mục 4.6)."
@@ -6007,6 +7349,9 @@
           },
           "channels": {
             "$ref": "#/components/schemas/ChannelSplit"
+          },
+          "extension": {
+            "$ref": "#/components/schemas/ExtensionStats"
           }
         },
         "type": "object",
@@ -6018,7 +7363,8 @@
           "previous_rates",
           "days",
           "doctors",
-          "channels"
+          "channels",
+          "extension"
         ],
         "title": "StatsOut",
         "description": "Số liệu dashboard (FR-RPT-01, AC-18). Ngày theo giờ Việt Nam; lịch tính theo ngày khám."
@@ -6531,6 +7877,172 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WaitlistEntryOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WaitlistStatus"
+          },
+          "service": {
+            "$ref": "#/components/schemas/ServiceRef"
+          },
+          "doctor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DoctorRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rỗng: bác sĩ bất kỳ"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Date From"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Date To"
+          },
+          "part_of_day": {
+            "$ref": "#/components/schemas/DayPart"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OfferOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lời mời đang giữ khung cho lượt chờ này, nếu có"
+          },
+          "appointment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appointment Id",
+            "description": "Lịch đã đặt được nhờ lời mời"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "service",
+          "doctor",
+          "date_from",
+          "date_to",
+          "part_of_day",
+          "channel",
+          "created_at",
+          "offer",
+          "appointment_id"
+        ],
+        "title": "WaitlistEntryOut"
+      },
+      "WaitlistJoin": {
+        "properties": {
+          "service_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 1.0,
+            "title": "Service Id"
+          },
+          "doctor_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doctor Id",
+            "description": "Bỏ trống: bác sĩ bất kỳ"
+          },
+          "date_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Date From",
+            "description": "Ngày đầu, giờ Việt Nam"
+          },
+          "date_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Date To",
+            "description": "Ngày cuối, cách ngày đầu tối đa 13 ngày"
+          },
+          "part_of_day": {
+            "$ref": "#/components/schemas/DayPart",
+            "description": "Buổi; ANY là cả ngày",
+            "default": "ANY"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service_id",
+          "date_from",
+          "date_to"
+        ],
+        "title": "WaitlistJoin",
+        "description": "Điều kiện chờ: dịch vụ, bác sĩ cụ thể hoặc bất kỳ, khoảng ngày (tối đa 14 ngày), buổi."
+      },
+      "WaitlistMine": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WaitlistEntryOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "max_active": {
+            "type": "integer",
+            "title": "Max Active",
+            "description": "Số lượt chờ tối đa cùng lúc (BR-12)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "max_active"
+        ],
+        "title": "WaitlistMine",
+        "description": "Lượt chờ đang hiệu lực của bệnh nhân, kèm lời mời đang giữ (mục Đang chờ chỗ)."
+      },
+      "WaitlistStatus": {
+        "type": "string",
+        "enum": [
+          "ACTIVE",
+          "FULFILLED",
+          "CANCELLED",
+          "EXPIRED"
+        ],
+        "title": "WaitlistStatus"
       },
       "WorkingHours": {
         "properties": {

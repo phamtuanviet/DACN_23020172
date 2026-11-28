@@ -14,23 +14,27 @@ import structlog
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import links
 from app.core.actor import Actor
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.db import transaction
 from app.core.errors import AppError, field_error, forbidden, not_found, violated_constraint
+from app.core.events import Event, EventType, emit
 from app.core.timeutil import local_datetime, to_local
 from app.db.enums import AppointmentStatus, Channel, HistoryAction, NotificationType, UserRole
 from app.db.models.appointments import Appointment, AppointmentHistory, Review
 from app.modules.appointments import policy
 from app.modules.appointments import repository as repo
 from app.modules.appointments.codes import new_appointment_code
+from app.modules.appointments.risk import RiskInputs, RiskLevel, inputs_for, no_show_risk
 from app.modules.appointments.schemas import (
     AdminAppointmentOut,
     AdminAppointmentPage,
     AppointmentDetail,
     AppointmentOut,
     AppointmentPage,
+    AttendanceView,
     AttentionRequest,
     AttentionSource,
     BookRequest,
@@ -38,6 +42,7 @@ from app.modules.appointments.schemas import (
     DoctorScheduleOut,
     HistoryEntry,
     HistoryState,
+    NoShowRisk,
     NoteRequest,
     PastVisit,
     PatientBrief,
@@ -79,6 +84,7 @@ PATIENT_OVERLAP = "excl_patient_overlap"
 MAX_PAGE_SIZE = 100  # docs mục 8.1
 MAX_SCHEDULE_DAYS = 31  # lịch khám của bác sĩ: tối đa một tháng mỗi lần xem
 PREVIOUS_VISITS = 5
+DECLINE_REASON = "Hủy từ email nhắc lịch"  # "Không đến được" trong email nhắc (UC23)
 
 
 # ---------------------------------------------------------------------------- lỗi
@@ -105,6 +111,16 @@ def max_active_appointments(limit: int) -> AppError:
 
 def appointment_not_found() -> AppError:
     return not_found("Không tìm thấy lịch hẹn.")
+
+
+def link_invalid() -> AppError:
+    """Liên kết trong email sai chữ ký, hết hạn, thuộc lịch đã đổi giờ (BR-13); không nói lý do
+    cụ thể cho người cầm liên kết."""
+    return AppError(
+        "LINK_INVALID",
+        "Liên kết không còn hiệu lực. Bạn đăng nhập để xem lịch hẹn hiện tại.",
+        status=400,
+    )
 
 
 # ---------------------------------------------------------------------------- dùng chung
@@ -207,6 +223,80 @@ async def reviewable_appointment(
     return appointment
 
 
+async def no_show_risks(
+    session: AsyncSession,
+    actor: Actor,
+    appointments: Sequence[Appointment],
+    now: datetime,
+    settings: Settings,
+) -> dict[int, NoShowRisk]:
+    """Nhãn nguy cơ vắng mặt của các lịch Đã đặt sắp tới (FR-ATT-03, BR-14), theo id lịch. Chạy
+    trong transaction của người gọi; chỉ danh sách của quản trị và dashboard dùng. Tự kiểm vai trò
+    vì nhãn chỉ quản trị được thấy, kể cả khi sau này module khác gọi tới."""
+    policy.ensure_admin(actor)
+    upcoming = [
+        a for a in appointments if a.status is AppointmentStatus.BOOKED and a.start_at > now
+    ]
+    history = await repo.attendance_history(session, sorted({a.patient_id for a in upcoming}), now)
+    result: dict[int, NoShowRisk] = {}
+    for appointment in upcoming:
+        no_show, attended = history.get(appointment.patient_id, (0, 0))
+        risk = no_show_risk(
+            inputs_for(
+                prior_no_show=no_show,
+                prior_attended=attended,
+                created_at=appointment.created_at,
+                start_at=appointment.start_at,
+                confirmed=appointment.attendance_confirmed_at is not None,
+            ),
+            settings.no_show_weights,
+            settings.no_show_thresholds,
+        )
+        result[appointment.id] = NoShowRisk(
+            level=risk.level, probability=risk.probability, reasons=risk.reasons
+        )
+    return result
+
+
+async def no_show_training_samples(session: AsyncSession) -> list[tuple[RiskInputs, bool]]:
+    """Mẫu để ước trọng số nguy cơ vắng mặt (`cli fit-no-show`, docs mục 5.10): mỗi lịch đã biết
+    kết quả, với số lần vắng, đã đến của bệnh nhân TRƯỚC lịch đó (như lúc quản trị nhìn thấy)."""
+    samples: list[tuple[RiskInputs, bool]] = []
+    prior: dict[int, tuple[int, int]] = {}
+    async with session.begin():
+        rows = await repo.outcomes(session)
+    for patient_id, start_at, created_at, confirmed, no_show in rows:
+        no_shows, attended = prior.get(patient_id, (0, 0))
+        inputs = inputs_for(
+            prior_no_show=no_shows,
+            prior_attended=attended,
+            created_at=created_at,
+            start_at=start_at,
+            confirmed=confirmed,
+        )
+        samples.append((inputs, no_show))
+        prior[patient_id] = (no_shows + int(no_show), attended + int(not no_show))
+    return samples
+
+
+def changed_events(appointment: Appointment, *, queue: bool = False) -> list[Event]:
+    """Tín hiệu làm mới cho lịch bác sĩ, danh sách quản trị, trang của bệnh nhân (docs mục 8.5);
+    `queue`: hàng đợi tại phòng khám của bác sĩ trong ngày cũng đổi."""
+    day = to_local(appointment.start_at).date().isoformat()
+    events = [
+        Event(
+            EventType.APPOINTMENT_CHANGED,
+            doctor_id=appointment.doctor_id,
+            day=day,
+            appointment_id=appointment.id,
+            patient_id=appointment.patient_id,
+        )
+    ]
+    if queue:
+        events.append(Event(EventType.QUEUE_CHANGED, doctor_id=appointment.doctor_id, day=day))
+    return events
+
+
 def review_out(review: Review) -> ReviewOut:
     return ReviewOut(
         rating=review.rating, comment=review.comment, created_at=to_local(review.created_at)
@@ -228,6 +318,10 @@ class Preview:
     old_start_at: datetime | None = None  # đổi lịch: giờ cũ
     old_end_at: datetime | None = None
     old_doctor_name: str | None = None
+
+
+def _local_or_none(moment: datetime | None) -> datetime | None:
+    return to_local(moment) if moment is not None else None
 
 
 def _age(birthday: date | None, today: date) -> int | None:
@@ -266,6 +360,7 @@ def _history_state(value: dict[str, Any] | None, doctors: dict[int, str]) -> His
         start_at=value.get("start_at"),
         end_at=value.get("end_at"),
         needs_attention=value.get("needs_attention"),
+        attendance_confirmed=value.get("attendance_confirmed"),
     )
 
 
@@ -299,7 +394,12 @@ class AppointmentService:
             )
             await repo.lock_doctors_shared(self._session, doctor_ids)
             candidates = await ensure_slot_bookable(
-                self._session, service, data.start_at, window, doctor_id=data.doctor_id
+                self._session,
+                service,
+                data.start_at,
+                window,
+                doctor_id=data.doctor_id,
+                holder_id=patient_id,
             )
             limit = self._settings.max_active_appointments
             if await repo.count_upcoming_booked(self._session, patient_id, window.now) >= limit:
@@ -307,7 +407,12 @@ class AppointmentService:
             inserted = await self._insert(actor, patient_id, service, data, candidates, window)
             if inserted is None:
                 raise await slot_taken(
-                    self._session, service, data.start_at, window, doctor_id=data.doctor_id
+                    self._session,
+                    service,
+                    data.start_at,
+                    window,
+                    doctor_id=data.doctor_id,
+                    holder_id=patient_id,
                 )
             appointment, doctor = inserted
             self._record(appointment, actor, HistoryAction.CREATE, None, window.now)
@@ -318,6 +423,7 @@ class AppointmentService:
                 recipient_email=patient.email,
                 scheduled_at=window.now,
             )
+            emit(self._session, *changed_events(appointment))
         log.info(
             "appointment.booked",
             appointment_id=appointment.id,
@@ -479,6 +585,7 @@ class AppointmentService:
                     ),
                     reason=row.appointment.reason,
                     has_note=row.appointment.doctor_note is not None,
+                    attendance_confirmed_at=_local_or_none(row.appointment.attendance_confirmed_at),
                 )
                 for row in rows
             ],
@@ -530,17 +637,24 @@ class AppointmentService:
         channel: Channel | None = None,
         needs_attention: bool | None = None,
         q: str | None = None,
+        confirmed: bool | None = None,
+        risk: RiskLevel | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> AdminAppointmentPage:
         """Mọi lịch hẹn, lọc theo ngày, bác sĩ, trạng thái, kênh, cờ cần xử lý (FR-ADM-03, 04);
-        tìm theo mã lịch, họ tên hoặc số điện thoại bệnh nhân."""
+        tìm theo mã lịch, họ tên hoặc số điện thoại bệnh nhân.
+
+        P3 (FR-ATT-03, 04): lọc theo đã xác nhận tham dự và theo nhãn nguy cơ vắng mặt; lịch Đã đặt
+        sắp tới kèm nhãn và lý do. Nhãn tính khi đọc, nên lọc theo nhãn đọc hết lịch Đã đặt sắp tới
+        khớp bộ lọc (không quá cửa sổ đặt trước 30 ngày, BR-07) rồi mới phân trang."""
         policy.ensure_admin(actor)
         _check_page(page, page_size)
         if date_from is not None and date_to is not None and date_to < date_from:
             raise field_error(
                 "date_to", "Ngày kết thúc không được trước ngày bắt đầu.", location="query"
             )
+        now = self._clock.now()
         query = repo.AdminFilter(
             start=local_datetime(date_from, time(0)) if date_from else None,
             end=local_datetime(date_to + timedelta(days=1), time(0)) if date_to else None,
@@ -549,14 +663,28 @@ class AppointmentService:
             channel=channel,
             needs_attention=needs_attention,
             q=q.strip() if q and q.strip() else None,
+            confirmed=confirmed,
+            booked_after=now if risk is not None else None,
         )
-        now = self._clock.now()
+        offset = (page - 1) * page_size
         async with self._session.begin():
-            rows, total = await repo.list_for_admin(
-                self._session, query, offset=(page - 1) * page_size, limit=page_size
-            )
+            if risk is None:
+                rows, total = await repo.list_for_admin(
+                    self._session, query, offset=offset, limit=page_size
+                )
+                risks = await no_show_risks(
+                    self._session, actor, [r.appointment for r in rows], now, self._settings
+                )
+            else:
+                rows, _ = await repo.list_for_admin(self._session, query, offset=0, limit=None)
+                risks = await no_show_risks(
+                    self._session, actor, [r.appointment for r in rows], now, self._settings
+                )
+                rows = [r for r in rows if risks[r.appointment.id].level is risk]
+                total = len(rows)
+                rows = rows[offset : offset + page_size]
         return AdminAppointmentPage(
-            items=[self._admin_out(row, actor, now) for row in rows],
+            items=[self._admin_out(row, actor, now, risks.get(row.appointment.id)) for row in rows],
             total=total,
             page=page,
             page_size=page_size,
@@ -599,8 +727,11 @@ class AppointmentService:
                 offset=0,
                 limit=1,
             )
+            risks = await no_show_risks(
+                self._session, actor, [rows[0].appointment], now, self._settings
+            )
         log.info("appointment.attention_set", appointment_id=appointment_id, value=wanted)
-        return self._admin_out(rows[0], actor, now)
+        return self._admin_out(rows[0], actor, now, risks.get(appointment_id))
 
     # ------------------------------------------------------------ đổi, hủy
     async def reschedule(
@@ -630,8 +761,10 @@ class AppointmentService:
                 window,
                 doctor_id=doctor_id,
                 exclude_appointment_id=appointment.id,
+                holder_id=appointment.patient_id,
             )
             old = history_value(appointment)
+            before = changed_events(appointment)
             await self._move(appointment, doctor_id, data.start_at, service, window)
             self._record(appointment, actor, HistoryAction.RESCHEDULE, old, window.now)
             await outbox.enqueue(
@@ -641,6 +774,7 @@ class AppointmentService:
                 recipient_email=await repo.user_email(self._session, appointment.patient_id),
                 scheduled_at=window.now,
             )
+            emit(self._session, *before, *changed_events(appointment))
         log.info(
             "appointment.rescheduled",
             appointment_id=appointment.id,
@@ -672,6 +806,7 @@ class AppointmentService:
                 scheduled_at=now,
             )
             service_name, doctor_name = await repo.labels(self._session, appointment)
+            emit(self._session, *changed_events(appointment))
         log.info(
             "appointment.cancelled", appointment_id=appointment.id, channel=actor.channel.value
         )
@@ -699,6 +834,7 @@ class AppointmentService:
             await self._session.flush()
             self._record(appointment, actor, HistoryAction.STATUS_CHANGE, old, now)
             service_name, doctor_name = await repo.labels(self._session, appointment)
+            emit(self._session, *changed_events(appointment, queue=True))
         log.info(
             "appointment.status_changed",
             appointment_id=appointment.id,
@@ -706,6 +842,117 @@ class AppointmentService:
             channel=actor.channel.value,
         )
         return self._out(appointment, service_name, doctor_name, actor, now)
+
+    # ------------------------------------------------------------ xác nhận tham dự (P3, UC23)
+    async def confirm_attendance(self, actor: Actor, appointment_id: int) -> AppointmentOut:
+        """Bệnh nhân xác nhận sẽ đến (FR-ATT-02): ghi thời điểm đúng một lần, kèm history
+        CONFIRM_ATTENDANCE; gọi lại thì trả kết quả cũ, không ghi thêm (AC-25)."""
+        now = self._clock.now()
+        confirmed = False
+        async with transaction(self._session):
+            current = await repo.get_appointment(self._session, appointment_id)
+            if current is None:
+                raise appointment_not_found()
+            policy.ensure_can_confirm_attendance(current, actor, now)
+            appointment = await repo.lock_appointment(self._session, appointment_id)
+            if appointment is None:
+                raise appointment_not_found()
+            policy.ensure_can_confirm_attendance(appointment, actor, now)
+            if appointment.attendance_confirmed_at is None:
+                appointment.attendance_confirmed_at = now
+                await self._session.flush()
+                self._session.add(
+                    AppointmentHistory(
+                        appointment_id=appointment.id,
+                        actor_id=actor.user_id,
+                        channel=actor.channel,
+                        action=HistoryAction.CONFIRM_ATTENDANCE,
+                        old_value={"attendance_confirmed": False},
+                        new_value={"attendance_confirmed": True},
+                        created_at=now,
+                    )
+                )
+                emit(self._session, *changed_events(appointment))
+                confirmed = True
+            service_name, doctor_name = await repo.labels(self._session, appointment)
+        if confirmed:
+            log.info("appointment.attendance_confirmed", appointment_id=appointment_id)
+        return self._out(appointment, service_name, doctor_name, actor, now)
+
+    async def attendance_view(self, token: str) -> AttendanceView:
+        """Trang mở từ email nhắc (UC23 bước 2): chỉ đọc, không ghi gì (BR-13)."""
+        appointment, _ = await self._attendance_target(token)
+        return await self._attendance_view(appointment.id)
+
+    async def attendance_confirm(self, token: str) -> AttendanceView:
+        """Nút "Tôi sẽ đến" trên trang mở từ email: như bệnh nhân tự xác nhận khi đăng nhập."""
+        appointment, owner = await self._attendance_target(token)
+        await self.confirm_attendance(owner, appointment.id)
+        # Lịch sử ghi như bệnh nhân tự làm (kênh WEB); log giữ dấu thao tác đến từ liên kết email
+        log.info(
+            "appointment.attendance_link_used", appointment_id=appointment.id, action="confirm"
+        )
+        return await self._attendance_view(appointment.id)
+
+    async def attendance_decline(self, token: str) -> AttendanceView:
+        """Nút "Không đến được": hủy như UC07 với Actor của chủ lịch, nên vẫn đúng mốc 2 giờ
+        (CHANGE_DEADLINE_PASSED), vẫn có email xác nhận hủy, khung được mời cho người chờ."""
+        appointment, owner = await self._attendance_target(token)
+        await self.cancel(owner, appointment.id, CancelRequest(reason=DECLINE_REASON))
+        log.info(
+            "appointment.attendance_link_used", appointment_id=appointment.id, action="decline"
+        )
+        return await self._attendance_view(appointment.id)
+
+    async def _attendance_target(self, token: str) -> tuple[Appointment, Actor]:
+        """Lớp 1 của liên kết trong email: chữ ký, hạn (giờ khám), giờ khám chưa đổi; tài khoản
+        còn hoạt động. Trả lịch và Actor của chủ lịch để service kiểm lớp 2 như thường (docs
+        mục 4.6). Mọi trường hợp sai đều là LINK_INVALID, không nói lý do."""
+        claim = links.read_attendance_token(links.signing_key(self._settings), token)
+        if claim is None:
+            raise link_invalid()
+        now = self._clock.now()
+        async with self._session.begin():
+            appointment = await repo.get_appointment(self._session, claim.appointment_id)
+            if appointment is None:
+                raise link_invalid()
+            patient = await repo.get_patient(self._session, appointment.patient_id)
+        same_time = int(appointment.start_at.timestamp()) == int(claim.start_at.timestamp())
+        if not same_time or now >= claim.start_at:
+            raise link_invalid()
+        if patient is None or not patient.is_active or patient.anonymized_at is not None:
+            raise link_invalid()
+        owner = Actor(user_id=appointment.patient_id, role=UserRole.PATIENT, channel=Channel.WEB)
+        return appointment, owner
+
+    async def _attendance_view(self, appointment_id: int) -> AttendanceView:
+        now = self._clock.now()
+        async with self._session.begin():
+            appointment = await repo.get_appointment(self._session, appointment_id)
+            if appointment is None:
+                raise link_invalid()
+            await self._session.refresh(appointment)
+            service_name, doctor_name = await repo.labels(self._session, appointment)
+        deadline = timedelta(hours=self._settings.change_deadline_hours)
+        booked = appointment.status is AppointmentStatus.BOOKED
+        day = to_local(appointment.start_at).date()
+        return AttendanceView(
+            code=appointment.code,
+            status=appointment.status,
+            service=ServiceRef(id=appointment.service_id, name=service_name),
+            doctor=DoctorRef(id=appointment.doctor_id, name=doctor_name),
+            start_at=to_local(appointment.start_at),
+            end_at=to_local(appointment.end_at),
+            attendance_confirmed_at=_local_or_none(appointment.attendance_confirmed_at),
+            can_cancel=booked and appointment.start_at - now >= deadline,
+            change_until=to_local(appointment.start_at - deadline) if booked else None,
+            checkin_code=(
+                links.checkin_code(links.signing_key(self._settings), appointment.id, day)
+                if booked
+                else None
+            ),
+            clinic_phone=self._settings.clinic_phone or None,
+        )
 
     # ------------------------------------------------------------ kiểm tra trước (Agent)
     async def preview_book(self, actor: Actor, data: BookRequest) -> Preview:
@@ -725,7 +972,12 @@ class AppointmentService:
                 raise forbidden()
             service = await self._bookable_service(data.service_id)
             candidates = await ensure_slot_bookable(
-                self._session, service, data.start_at, window, doctor_id=data.doctor_id
+                self._session,
+                service,
+                data.start_at,
+                window,
+                doctor_id=data.doctor_id,
+                holder_id=patient_id,
             )
             limit = self._settings.max_active_appointments
             if await repo.count_upcoming_booked(self._session, patient_id, window.now) >= limit:
@@ -757,6 +1009,7 @@ class AppointmentService:
                 window,
                 doctor_id=data.doctor_id,
                 exclude_appointment_id=appointment.id,
+                holder_id=appointment.patient_id,
             )
             end_at = data.start_at + timedelta(minutes=service.duration_min)
             overlap = await repo.patient_has_overlap(
@@ -900,19 +1153,26 @@ class AppointmentService:
     ) -> None:
         """UPDATE trong SAVEPOINT: lỗi constraint không làm hỏng transaction, nên vẫn tìm được
         khung thay thế trước khi rollback toàn bộ (docs mục 5.4)."""
+        patient_id = appointment.patient_id  # SAVEPOINT rollback làm hết hạn thuộc tính của dòng
         try:
             async with self._session.begin_nested():
                 appointment.doctor_id = doctor_id
                 appointment.start_at = start_at
                 appointment.end_at = start_at + timedelta(minutes=service.duration_min)
                 appointment.needs_attention = False
+                appointment.attendance_confirmed_at = None  # xác nhận cũ là cho giờ cũ (P3)
                 await self._session.flush()
         except IntegrityError as exc:
             constraint = violated_constraint(exc)
             if constraint == DOCTOR_OVERLAP:
                 log.info("appointment.slot_taken", doctor_id=doctor_id)
                 raise await slot_taken(
-                    self._session, service, start_at, window, doctor_id=doctor_id
+                    self._session,
+                    service,
+                    start_at,
+                    window,
+                    doctor_id=doctor_id,
+                    holder_id=patient_id,
                 ) from exc
             if constraint == PATIENT_OVERLAP:
                 raise patient_overlap() from exc
@@ -939,7 +1199,9 @@ class AppointmentService:
             )
         )
 
-    def _admin_out(self, row: repo.AdminRow, actor: Actor, now: datetime) -> AdminAppointmentOut:
+    def _admin_out(
+        self, row: repo.AdminRow, actor: Actor, now: datetime, risk: NoShowRisk | None
+    ) -> AdminAppointmentOut:
         appointment = row.appointment
         base = self._out(appointment, row.service_name, row.doctor_name, actor, now)
         return AdminAppointmentOut(
@@ -952,6 +1214,7 @@ class AppointmentService:
             ),
             needs_attention=appointment.needs_attention,
             attention_source=_attention_source(row.attention_source),
+            no_show_risk=risk,
         )
 
     def _out(
@@ -975,4 +1238,5 @@ class AppointmentService:
             end_at=to_local(appointment.end_at),
             can_change=policy.can_change(appointment, actor, now, deadline),
             change_until=to_local(appointment.start_at - deadline) if booked else None,
+            attendance_confirmed_at=_local_or_none(appointment.attendance_confirmed_at),
         )

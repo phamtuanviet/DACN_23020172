@@ -25,7 +25,7 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.timeutil import format_day
 from app.core.validation import MAX_ID, ReasonableDate
-from app.db.enums import Channel, MessageRole, ProposalType, UserRole
+from app.db.enums import Channel, DayPart, MessageRole, ProposalType, UserRole
 from app.modules.agent import repository as repo
 from app.modules.agent.guard import Usage
 from app.modules.agent.memory import tool_row
@@ -36,7 +36,7 @@ from app.modules.appointments.service import AppointmentService
 from app.modules.catalog.schemas import ServiceOut
 from app.modules.catalog.service import CatalogService
 from app.modules.scheduling.schemas import SlotOption
-from app.modules.scheduling.service import SchedulingService, SlotSearch
+from app.modules.scheduling.service import DAY_PARTS, SchedulingService, SlotSearch
 from app.modules.support.service import SupportService
 
 log = structlog.get_logger(__name__)
@@ -46,10 +46,14 @@ DOCTOR_LIMIT = 10
 APPOINTMENT_LIMIT = 10
 MAX_SLOT_RANGE_DAYS = 14
 # Buổi do LLM chọn được đổi thành khoảng giờ ở backend; LLM không tự đặt giờ (docs mục 6.3).
-PARTS_OF_DAY = {
-    "morning": (time(7, 0), time(12, 0)),
-    "afternoon": (time(12, 0), time(17, 0)),
-    "evening": (time(17, 0), time(21, 0)),
+PARTS_OF_DAY: dict[str, tuple[time, time]] = {
+    name: span
+    for name, part in (
+        ("morning", DayPart.MORNING),
+        ("afternoon", DayPart.AFTERNOON),
+        ("evening", DayPart.EVENING),
+    )
+    if (span := DAY_PARTS[part]) is not None
 }
 PART_LABELS = {"morning": "sáng", "afternoon": "chiều", "evening": "tối"}
 
@@ -424,6 +428,7 @@ async def find_available_slots(ctx: AgentContext, args: FindSlotsArgs) -> ToolRe
                 time_from=time_from,
                 time_to=time_to,
                 limit=args.limit,
+                holder_id=ctx.patient_id,
             )
         )
     data = {
@@ -482,10 +487,11 @@ async def get_my_appointments(ctx: AgentContext, args: MyAppointmentsArgs) -> To
     describe=_describe_proposal,
 )
 async def propose_booking(ctx: AgentContext, args: ProposeArgs) -> ToolResult:
-    """Tạo đề xuất đặt (BOOK), đổi (RESCHEDULE) hoặc hủy (CANCEL) lịch; giao diện hiện thẻ để
-    người dùng bấm Xác nhận. Tool này KHÔNG ghi lịch: lịch chỉ thay đổi khi người dùng xác nhận
-    trên thẻ. Đề xuất mới thay thế đề xuất cũ đang chờ. Backend kiểm tra trước khung còn trống và
-    quy định; không đạt thì trả lỗi kèm lý do."""
+    """Tạo đề xuất đặt (BOOK), đổi (RESCHEDULE), hủy (CANCEL) lịch, hoặc đăng ký chờ (WAITLIST)
+    khi khoảng người dùng muốn đã kín; giao diện hiện thẻ để người dùng bấm Xác nhận. Tool này
+    KHÔNG ghi gì: lịch và danh sách chờ chỉ thay đổi khi người dùng xác nhận trên thẻ. Đề xuất mới
+    thay thế đề xuất cũ đang chờ. Backend kiểm tra trước khung còn trống và quy định; không đạt thì
+    trả lỗi kèm lý do (WAITLIST_NOT_NEEDED: vẫn còn khung, trình bày các khung đó)."""
     async with ctx.sessions() as session:
         proposal = await ProposalService(session, ctx.clock, ctx.settings).create(
             ctx.actor, ctx.conversation_id, args

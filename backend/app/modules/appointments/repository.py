@@ -78,6 +78,8 @@ class AdminFilter:
     needs_attention: bool | None = None
     q: str | None = None
     appointment_id: int | None = None
+    confirmed: bool | None = None  # P3: đã xác nhận tham dự hay chưa
+    booked_after: datetime | None = None  # P3: chỉ lịch Đã đặt bắt đầu sau mốc này (lọc nguy cơ)
 
 
 async def lock_patient(session: AsyncSession, patient_id: int) -> User | None:
@@ -359,9 +361,10 @@ def _search(q: str) -> ColumnElement[bool]:
 
 
 async def list_for_admin(
-    session: AsyncSession, query: AdminFilter, *, offset: int, limit: int
+    session: AsyncSession, query: AdminFilter, *, offset: int, limit: int | None
 ) -> tuple[list[AdminRow], int]:
-    """Mọi lịch hẹn theo bộ lọc, xếp theo giờ khám tăng dần."""
+    """Mọi lịch hẹn theo bộ lọc, xếp theo giờ khám tăng dần; `limit` rỗng là lấy hết (lọc theo
+    nhãn nguy cơ tính ở service nên phải đọc đủ rồi mới phân trang)."""
     doctor = aliased(User, name="doctor_user")
     base = select(Appointment).join(User, User.id == Appointment.patient_id)
     if query.start is not None:
@@ -378,6 +381,14 @@ async def list_for_admin(
         base = base.where(Appointment.needs_attention.is_(query.needs_attention))
     if query.appointment_id is not None:
         base = base.where(Appointment.id == query.appointment_id)
+    if query.confirmed is not None:
+        confirmed = Appointment.attendance_confirmed_at.is_not(None)
+        base = base.where(confirmed if query.confirmed else not_(confirmed))
+    if query.booked_after is not None:
+        base = base.where(
+            Appointment.status == AppointmentStatus.BOOKED,
+            Appointment.start_at > query.booked_after,
+        )
     if query.q:
         base = base.where(_search(query.q))
     total = (await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
@@ -403,3 +414,44 @@ async def list_for_admin(
     )
     rows = (await session.execute(stmt)).all()
     return [AdminRow(*row) for row in rows], total
+
+
+# ---------------------------------------------------------------------------- nguy cơ vắng mặt (P3)
+async def attendance_history(
+    session: AsyncSession, patient_ids: Sequence[int], before: datetime
+) -> dict[int, tuple[int, int]]:
+    """Số lần vắng mặt và số lần đã đến (Đã đến, Đã khám) của mỗi bệnh nhân, các lịch bắt đầu trước
+    `before`; dùng chỉ mục `appointments (patient_id, start_at DESC)`."""
+    if not patient_ids:
+        return {}
+    no_show = func.count().filter(Appointment.status == AppointmentStatus.NO_SHOW)
+    attended = func.count().filter(
+        Appointment.status.in_((AppointmentStatus.ARRIVED, AppointmentStatus.COMPLETED))
+    )
+    stmt = (
+        select(Appointment.patient_id, no_show, attended)
+        .where(Appointment.patient_id.in_(patient_ids), Appointment.start_at < before)
+        .group_by(Appointment.patient_id)
+    )
+    return {pid: (int(n), int(a)) for pid, n, a in (await session.execute(stmt)).all()}
+
+
+async def outcomes(session: AsyncSession) -> list[tuple[int, datetime, datetime, bool, bool]]:
+    """Lịch đã biết kết quả (Đã đến, Đã khám, Vắng mặt) theo bệnh nhân rồi giờ khám: bệnh nhân,
+    giờ khám, lúc đặt, đã xác nhận tham dự, vắng mặt. Dùng để ước trọng số nguy cơ vắng mặt."""
+    stmt = (
+        select(
+            Appointment.patient_id,
+            Appointment.start_at,
+            Appointment.created_at,
+            Appointment.attendance_confirmed_at.is_not(None),
+            Appointment.status == AppointmentStatus.NO_SHOW,
+        )
+        .where(
+            Appointment.status.in_(
+                (AppointmentStatus.ARRIVED, AppointmentStatus.COMPLETED, AppointmentStatus.NO_SHOW)
+            )
+        )
+        .order_by(Appointment.patient_id, Appointment.start_at, Appointment.id)
+    )
+    return [(p, s, c, bool(conf), bool(ns)) for p, s, c, conf, ns in await session.execute(stmt)]

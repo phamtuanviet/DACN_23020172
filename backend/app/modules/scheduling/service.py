@@ -17,7 +17,7 @@ from app.core.config import Settings
 from app.core.errors import AppError, field_error, forbidden, not_found
 from app.core.timeutil import format_slot, local_datetime, to_local
 from app.core.validation import MAX_DATE, MIN_DATE
-from app.db.enums import UserRole
+from app.db.enums import DayPart, UserRole
 from app.modules.catalog.schemas import DoctorRef
 from app.modules.catalog.service import ServiceInfo, get_bookable_service, get_bookable_services
 from app.modules.scheduling import repository as repo
@@ -45,6 +45,13 @@ from app.modules.scheduling.schemas import (
 MAX_RANGE_DAYS = 31
 NEAREST_LIMIT = 3  # FR-SCH-05
 ALTERNATIVES_LIMIT = 3  # SLOT_TAKEN kèm tối đa 3 khung gần nhất (BR-03)
+# Buổi trong ngày, dùng chung cho tool của Agent và lượt chờ (docs mục 6.3, 5.8)
+DAY_PARTS: dict[DayPart, tuple[time, time] | None] = {
+    DayPart.MORNING: (time(7, 0), time(12, 0)),
+    DayPart.AFTERNOON: (time(12, 0), time(17, 0)),
+    DayPart.EVENING: (time(17, 0), time(21, 0)),
+    DayPart.ANY: None,
+}
 
 
 # ---------------------------------------------------------------------------- lỗi
@@ -94,16 +101,18 @@ class BookingWindow:
 
 @dataclass
 class Snapshot:
-    """Ca làm, ngày nghỉ, lịch BOOKED/ARRIVED của các bác sĩ trong một khoảng ngày."""
+    """Ca làm, ngày nghỉ, lịch BOOKED/ARRIVED và (P3) khung đang giữ cho người chờ của các bác sĩ
+    trong một khoảng ngày."""
 
     doctors: repo.DoctorShifts
     time_offs: dict[int, list[Interval]]
     booked: dict[int, list[Interval]]
+    held: dict[int, list[Interval]] = field(default_factory=dict)
     _counts: Counter[tuple[int, date]] | None = field(default=None, init=False, repr=False)
 
     def busy(self, doctor_ids: list[int] | None = None) -> dict[int, list[Interval]]:
         result: dict[int, list[Interval]] = {}
-        for source in (self.time_offs, self.booked):
+        for source in (self.time_offs, self.booked, self.held):
             for doctor_id, items in source.items():
                 if doctor_ids is None or doctor_id in doctor_ids:
                     result.setdefault(doctor_id, []).extend(items)
@@ -129,10 +138,13 @@ async def load_snapshot(
     first_day: date,
     last_day: date,
     *,
+    now: datetime,
     doctor_id: int | None = None,
     exclude_appointment_id: int | None = None,
+    holder_id: int | None = None,
 ) -> Snapshot:
-    """Ba truy vấn có chỉ mục cho cả khoảng ngày (docs mục 5.1)."""
+    """Ba truy vấn có chỉ mục cho cả khoảng ngày (docs mục 5.1), cộng lời mời đang giữ khung của
+    danh sách chờ: bận với mọi người trừ người được mời `holder_id` (BR-12, docs mục 5.8)."""
     doctors = await repo.doctors_with_shifts(
         session, service_ids, first_day, last_day, doctor_id=doctor_id
     )
@@ -143,7 +155,8 @@ async def load_snapshot(
     booked = await repo.booked_overlapping(
         session, ids, start, end, exclude_appointment_id=exclude_appointment_id
     )
-    return Snapshot(doctors, time_offs, booked)
+    held = await repo.offers_overlapping(session, ids, start, end, now=now, holder_id=holder_id)
+    return Snapshot(doctors, time_offs, booked, held)
 
 
 def _days(first_day: date, last_day: date) -> list[date]:
@@ -213,6 +226,7 @@ async def ensure_slot_bookable(
     *,
     doctor_id: int | None,
     exclude_appointment_id: int | None = None,
+    holder_id: int | None = None,
 ) -> list[Candidate]:
     """BR-02 (docs mục 5.3): `start_at` phải trùng một khung do Engine sinh ra.
 
@@ -225,6 +239,9 @@ async def ensure_slot_bookable(
     hoặc trên lưới vẫn tính lịch đó là bận — lưới mà /availability đang hiển thị. Lịch dài ngắn
     khác nhau làm hai lưới lệch nhau; khung của lưới thứ hai không chồng lịch nào khác nên dời
     vào vẫn an toàn.
+
+    Khung đang giữ cho người chờ (P3) là bận với mọi người trừ người được mời `holder_id`, nên
+    người khác đặt vào sẽ nhận SLOT_TAKEN (BR-12).
     """
     day = to_local(start_at).date()
     snapshot = await load_snapshot(
@@ -232,8 +249,10 @@ async def ensure_slot_bookable(
         [service.id],
         day,
         day,
+        now=window.now,
         doctor_id=doctor_id,
         exclude_appointment_id=exclude_appointment_id,
+        holder_id=holder_id,
     )
     if doctor_id is not None and doctor_id not in snapshot.doctors.names:
         raise doctor_service_mismatch()
@@ -241,7 +260,15 @@ async def ensure_slot_bookable(
     duration = timedelta(minutes=service.duration_min)
     free = _free_doctors(snapshot, duration, day, start_at, window)
     if not free and exclude_appointment_id is not None:
-        snapshot = await load_snapshot(session, [service.id], day, day, doctor_id=doctor_id)
+        snapshot = await load_snapshot(
+            session,
+            [service.id],
+            day,
+            day,
+            now=window.now,
+            doctor_id=doctor_id,
+            holder_id=holder_id,
+        )
         free = _free_doctors(snapshot, duration, day, start_at, window)
     if free:
         candidates = [
@@ -250,7 +277,9 @@ async def ensure_slot_bookable(
         return sorted(candidates, key=lambda c: (c.booked_that_day, c.doctor_id))
     offered = compute_slots(shifts, snapshot.time_offs, duration, [day], window.now, window.end)
     if any(s.start == start_at for s in offered):
-        raise await slot_taken(session, service, start_at, window, doctor_id=doctor_id)
+        raise await slot_taken(
+            session, service, start_at, window, doctor_id=doctor_id, holder_id=holder_id
+        )
     raise slot_not_offered()
 
 
@@ -270,9 +299,12 @@ async def slot_taken(
     window: BookingWindow,
     *,
     doctor_id: int | None,
+    holder_id: int | None = None,
 ) -> AppError:
     """409 SLOT_TAKEN kèm tối đa 3 khung còn trống gần giờ đã chọn nhất (BR-03, UC05 8a)."""
-    alternatives = await find_alternatives(session, service, start_at, window, doctor_id=doctor_id)
+    alternatives = await find_alternatives(
+        session, service, start_at, window, doctor_id=doctor_id, holder_id=holder_id
+    )
     return AppError(
         "SLOT_TAKEN",
         "Khung giờ vừa được người khác đặt, vui lòng chọn khung khác.",
@@ -289,6 +321,7 @@ async def find_alternatives(
     *,
     doctor_id: int | None,
     limit: int = ALTERNATIVES_LIMIT,
+    holder_id: int | None = None,
 ) -> list[Alternative]:
     """Khung trống gần `around` nhất: cùng bác sĩ nếu đã chọn, không thì bác sĩ bất kỳ.
 
@@ -303,7 +336,13 @@ async def find_alternatives(
         if span_first > span_last or len(found) >= limit:
             break
         snapshot = await load_snapshot(
-            session, [service.id], span_first, span_last, doctor_id=doctor_id
+            session,
+            [service.id],
+            span_first,
+            span_last,
+            now=window.now,
+            doctor_id=doctor_id,
+            holder_id=holder_id,
         )
         slots = compute_slots(
             snapshot.doctors.shifts,
@@ -344,6 +383,7 @@ class SlotSearch:
     time_from: time | None = None
     time_to: time | None = None
     limit: int = 5
+    holder_id: int | None = None  # bệnh nhân đang hỏi: khung đang giữ cho chính họ vẫn hiện
 
 
 class SchedulingService:
@@ -364,7 +404,12 @@ class SchedulingService:
             if service is None:
                 raise service_not_found()
             snapshot = await load_snapshot(
-                self._session, [service.id], date_from, date_to, doctor_id=query.doctor_id
+                self._session,
+                [service.id],
+                date_from,
+                date_to,
+                now=window.now,
+                doctor_id=query.doctor_id,
             )
             if query.doctor_id is not None and query.doctor_id not in snapshot.doctors.names:
                 raise doctor_service_mismatch()
@@ -400,7 +445,11 @@ class SchedulingService:
             if not services:
                 return EarliestOut(items=[])
             snapshot = await load_snapshot(
-                self._session, [s.id for s in services], window.today, window.last_day
+                self._session,
+                [s.id for s in services],
+                window.today,
+                window.last_day,
+                now=window.now,
             )
         days = _days(window.today, window.last_day)
         items: list[EarliestItem] = []
@@ -446,7 +495,13 @@ class SchedulingService:
             options: list[SlotOption] = []
             if date_from <= date_to:
                 snapshot = await load_snapshot(
-                    self._session, [service.id], date_from, date_to, doctor_id=query.doctor_id
+                    self._session,
+                    [service.id],
+                    date_from,
+                    date_to,
+                    now=window.now,
+                    doctor_id=query.doctor_id,
+                    holder_id=query.holder_id,
                 )
                 if query.doctor_id is not None and query.doctor_id not in snapshot.doctors.names:
                     raise doctor_service_mismatch()
@@ -494,7 +549,14 @@ class SchedulingService:
         buổi đó nhất), bác sĩ khác đúng ngày đúng buổi khi người dùng đã chọn bác sĩ. Không có gì
         thì lấy các khung sớm nhất từ ngày được hỏi trở đi.
         """
-        snapshot = await load_snapshot(self._session, [service.id], window.today, window.last_day)
+        snapshot = await load_snapshot(
+            self._session,
+            [service.id],
+            window.today,
+            window.last_day,
+            now=window.now,
+            holder_id=query.holder_id,
+        )
         computed = compute_slots(
             snapshot.doctors.shifts,
             snapshot.busy(),
@@ -559,7 +621,12 @@ class SchedulingService:
         if first_day > window.last_day:
             return []
         snapshot = await load_snapshot(
-            self._session, [service.id], first_day, window.last_day, doctor_id=query.doctor_id
+            self._session,
+            [service.id],
+            first_day,
+            window.last_day,
+            now=window.now,
+            doctor_id=query.doctor_id,
         )
         return nearest_dates(
             snapshot.doctors.shifts,

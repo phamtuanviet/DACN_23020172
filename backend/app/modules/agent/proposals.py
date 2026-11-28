@@ -19,8 +19,8 @@ from app.core.config import Settings
 from app.core.db import outer_transaction
 from app.core.errors import AppError, field_error, forbidden, not_found, validation_error
 from app.core.timeutil import format_when, to_local
-from app.core.validation import MAX_ID
-from app.db.enums import Channel, MessageRole, ProposalStatus, ProposalType, UserRole
+from app.core.validation import MAX_ID, ReasonableDate
+from app.db.enums import Channel, DayPart, MessageRole, ProposalStatus, ProposalType, UserRole
 from app.db.models.agent import AgentProposal
 from app.modules.agent import repository as repo
 from app.modules.agent.schemas import ConfirmOut, ProposalDisplay, ProposalOut
@@ -32,6 +32,8 @@ from app.modules.appointments.schemas import (
     SlotStart,
 )
 from app.modules.appointments.service import AppointmentService, Preview
+from app.modules.waitlist.schemas import WaitlistEntryOut, WaitlistJoin
+from app.modules.waitlist.service import WaitlistService, describe
 
 log = structlog.get_logger(__name__)
 
@@ -39,7 +41,15 @@ TYPE_LABELS = {
     ProposalType.BOOK: "đặt lịch",
     ProposalType.RESCHEDULE: "đổi lịch",
     ProposalType.CANCEL: "hủy lịch",
+    ProposalType.WAITLIST: "đăng ký chờ",
 }
+# Buổi của tool (giống find_available_slots) → buổi của lượt chờ
+WAITLIST_PARTS = {
+    "morning": DayPart.MORNING,
+    "afternoon": DayPart.AFTERNOON,
+    "evening": DayPart.EVENING,
+}
+ANY_DOCTOR = "Bác sĩ bất kỳ"
 
 
 # ---------------------------------------------------------------------------- lỗi
@@ -69,17 +79,19 @@ def proposal_not_pending(status: ProposalStatus) -> AppError:
 class ProposeArgs(BaseModel):
     """Tham số của tool `propose_booking` do LLM điền; danh tính bệnh nhân không nằm ở đây."""
 
-    action: Literal["BOOK", "RESCHEDULE", "CANCEL"] = Field(
-        description="BOOK: đặt mới; RESCHEDULE: đổi giờ một lịch đang có; CANCEL: hủy một lịch"
+    action: Literal["BOOK", "RESCHEDULE", "CANCEL", "WAITLIST"] = Field(
+        description="BOOK: đặt mới; RESCHEDULE: đổi giờ một lịch đang có; CANCEL: hủy một lịch; "
+        "WAITLIST: đăng ký chờ khi khoảng người dùng muốn đã kín"
     )
     service_id: int | None = Field(
-        default=None, ge=1, le=MAX_ID, description="BOOK: id dịch vụ từ search_services"
+        default=None, ge=1, le=MAX_ID, description="BOOK, WAITLIST: id dịch vụ từ search_services"
     )
     doctor_id: int | None = Field(
         default=None,
         ge=1,
         le=MAX_ID,
-        description="BOOK, RESCHEDULE: doctor_id của khung đã chọn trong find_available_slots",
+        description="BOOK, RESCHEDULE: doctor_id của khung đã chọn trong find_available_slots; "
+        "WAITLIST: chỉ khi người dùng muốn chờ đúng một bác sĩ",
     )
     start_at: SlotStart | None = Field(
         default=None,
@@ -98,6 +110,15 @@ class ProposeArgs(BaseModel):
     cancel_reason: str | None = Field(
         default=None, max_length=500, description="CANCEL: lý do hủy người dùng đã nói, nếu có"
     )
+    date_from: ReasonableDate | None = Field(
+        default=None, description="WAITLIST: ngày đầu muốn chờ, dạng YYYY-MM-DD"
+    )
+    date_to: ReasonableDate | None = Field(
+        default=None, description="WAITLIST: ngày cuối, cách ngày đầu tối đa 13 ngày"
+    )
+    part_of_day: Literal["morning", "afternoon", "evening"] | None = Field(
+        default=None, description="WAITLIST: buổi muốn chờ; bỏ trống là cả ngày"
+    )
 
     @model_validator(mode="after")
     def _required_by_action(self) -> "ProposeArgs":
@@ -105,6 +126,7 @@ class ProposeArgs(BaseModel):
             "BOOK": ("service_id", "doctor_id", "start_at"),
             "RESCHEDULE": ("appointment_id", "doctor_id", "start_at"),
             "CANCEL": ("appointment_id",),
+            "WAITLIST": ("service_id", "date_from", "date_to"),
         }[self.action]
         missing = [name for name in required if getattr(self, name) is None]
         if missing:
@@ -147,6 +169,19 @@ def proposal_out(proposal: AgentProposal, now: datetime | None = None) -> Propos
     )
 
 
+def _waitlist_notice(entry: WaitlistEntryOut, hold_min: int) -> str:
+    when = describe_entry(entry)
+    return (
+        f"Đã đăng ký chờ {entry.service.name}, {when}. Khi có chỗ, phòng khám giữ khung cho bạn "
+        f"{hold_min} phút và báo qua email, Lịch của tôi."
+    )
+
+
+def describe_entry(entry: WaitlistEntryOut) -> str:
+    who = entry.doctor.name if entry.doctor else ANY_DOCTOR.lower()
+    return f"{describe(entry).lower()}, {who}"
+
+
 def _notice(proposal: AgentProposal, appointment: AppointmentOut) -> str:
     """Tin ASSISTANT ghi vào hội thoại sau khi xác nhận (UC09 bước 9), không tốn lượt gọi LLM."""
     when = format_when(appointment.start_at, appointment.end_at)
@@ -180,10 +215,15 @@ class ProposalService:
         appointments = AppointmentService(self._session, self._clock, self._settings)
         kind = ProposalType(args.action)
         try:
-            payload, preview, reason = await self._preview(appointments, actor, kind, args)
+            if kind is ProposalType.WAITLIST:
+                payload, display = await self._preview_waitlist(actor, args)
+                appointment_id: int | None = None
+            else:
+                payload, preview, reason = await self._preview(appointments, actor, kind, args)
+                display = _display(kind, preview, reason)
+                appointment_id = preview.appointment_id
         except ValidationError as exc:
             raise validation_error(exc) from exc
-        display = _display(kind, preview, reason)
         now = self._clock.now()
         async with self._session.begin():
             await repo.expire_pending(self._session, conversation_id, now)
@@ -191,7 +231,7 @@ class ProposalService:
                 id=uuid.uuid4(),
                 conversation_id=conversation_id,
                 type=kind,
-                appointment_id=preview.appointment_id,
+                appointment_id=appointment_id,
                 payload={**payload, "display": display.model_dump()},
                 status=ProposalStatus.PENDING,
                 expires_at=now + timedelta(minutes=self._settings.proposal_ttl_min),
@@ -201,6 +241,28 @@ class ProposalService:
             await self._session.flush()
         log.info("agent.proposal_created", proposal_id=str(proposal.id), type=kind.value)
         return proposal_out(proposal)
+
+    async def _preview_waitlist(
+        self, actor: Actor, args: ProposeArgs
+    ) -> tuple[dict[str, Any], ProposalDisplay]:
+        """Đề xuất đăng ký chờ (FR-WL-04): kiểm tra như khi ghi thật (giới hạn 3 lượt, điều kiện đã
+        kín); còn khung thì lỗi WAITLIST_NOT_NEEDED kèm khung để LLM trình bày thay vì chờ."""
+        data = WaitlistJoin(
+            service_id=_need(args.service_id, "service_id"),
+            doctor_id=args.doctor_id,
+            date_from=_need(args.date_from, "date_from"),
+            date_to=_need(args.date_to, "date_to"),
+            part_of_day=WAITLIST_PARTS.get(args.part_of_day or "", DayPart.ANY),
+        )
+        preview = await WaitlistService(self._session, self._clock, self._settings).preview_join(
+            actor, data
+        )
+        display = ProposalDisplay(
+            service=preview.service_name,
+            doctor=preview.doctor_name or ANY_DOCTOR,
+            when=preview.label,
+        )
+        return data.model_dump(mode="json"), display
 
     async def _preview(
         self,
@@ -257,6 +319,7 @@ class ProposalService:
         failure: AppError | None = None
         expired = False
         appointment: AppointmentOut | None = None
+        entry: WaitlistEntryOut | None = None
         async with outer_transaction(self._session):
             proposal = await self._lock_own(actor, proposal_id)
             if proposal.status is ProposalStatus.CONFIRMED:
@@ -275,7 +338,12 @@ class ProposalService:
                 # chúng (SAVEPOINT bị rollback) hoặc trước khi ghi; nên FAILED luôn đi cùng việc
                 # không có lịch nào được ghi.
                 try:
-                    appointment = await self._execute(appointments, agent_actor, proposal)
+                    if proposal.type is ProposalType.WAITLIST:
+                        entry = await WaitlistService(
+                            self._session, self._clock, self._settings
+                        ).join(agent_actor, WaitlistJoin.model_validate(proposal.payload))
+                    else:
+                        appointment = await self._execute(appointments, agent_actor, proposal)
                 except AppError as err:
                     failure = err
                     notice = repo.add_message(
@@ -293,20 +361,23 @@ class ProposalService:
                         {"error": err.message, "message_id": notice.id},
                     )
                 else:
+                    if entry is not None:
+                        text = _waitlist_notice(entry, self._settings.waitlist_hold_min)
+                        result: dict[str, Any] = {"waitlist_entry_id": entry.id}
+                    else:
+                        assert appointment is not None
+                        text = _notice(proposal, appointment)
+                        result = {"code": appointment.code}
+                        proposal.appointment_id = appointment.id
                     notice = repo.add_message(
-                        self._session,
-                        proposal.conversation_id,
-                        MessageRole.ASSISTANT,
-                        _notice(proposal, appointment),
-                        now,
+                        self._session, proposal.conversation_id, MessageRole.ASSISTANT, text, now
                     )
                     await self._session.flush()
-                    proposal.appointment_id = appointment.id
                     self._decide(
                         proposal,
                         ProposalStatus.CONFIRMED,
                         now,
-                        {"code": appointment.code, "message_id": notice.id},
+                        {**result, "message_id": notice.id},
                     )
                 await repo.touch_conversation(self._session, proposal.conversation_id, now)
         if expired:
@@ -315,6 +386,15 @@ class ProposalService:
             details = {**failure.details, "proposal_status": ProposalStatus.FAILED.value}
             log.info("agent.proposal_failed", proposal_id=str(proposal_id), code=failure.code)
             raise AppError(failure.code, failure.message, status=failure.status, details=details)
+        if proposal.type is ProposalType.WAITLIST:
+            if entry is None:  # đã xác nhận từ trước
+                entry_id = int(proposal.payload["result"]["waitlist_entry_id"])
+                entry = await WaitlistService(self._session, self._clock, self._settings).get_own(
+                    actor, entry_id
+                )
+            else:
+                log.info("agent.proposal_confirmed", proposal_id=str(proposal_id))
+            return ConfirmOut(proposal=proposal_out(proposal), appointment=None, waitlist=entry)
         if appointment is None:  # đã xác nhận từ trước
             assert proposal.appointment_id is not None
             detail = await AppointmentService(self._session, self._clock, self._settings).get(
@@ -325,7 +405,7 @@ class ProposalService:
             )
         else:
             log.info("agent.proposal_confirmed", proposal_id=str(proposal_id))
-        return ConfirmOut(proposal=proposal_out(proposal), appointment=appointment)
+        return ConfirmOut(proposal=proposal_out(proposal), appointment=appointment, waitlist=None)
 
     async def reject(self, actor: Actor, proposal_id: uuid.UUID) -> ProposalOut:
         """Bệnh nhân bấm Hủy trên thẻ: không ghi gì vào lịch hẹn (UC09 7a)."""

@@ -103,3 +103,13 @@ def test_staging_needs_a_sender_address() -> None:
     settings = Settings(_env_file=None, **VALID_STAGING, mail_from="")
     with pytest.raises(RuntimeError, match="mail_from"):
         settings.validate_for_runtime()
+
+
+def test_short_link_signing_key_is_rejected_outside_development() -> None:
+    """Khóa ký liên kết email và mã QR (P3) nếu đặt riêng thì phải đủ dài; bỏ trống thì suy ra từ
+    khóa JWT."""
+    Settings(_env_file=None, **VALID_STAGING, link_signing_key="").validate_for_runtime()
+    Settings(_env_file=None, **VALID_STAGING, link_signing_key="x" * 24).validate_for_runtime()
+    short = Settings(_env_file=None, **VALID_STAGING, link_signing_key="ngan-qua")
+    with pytest.raises(RuntimeError, match="link_signing_key"):
+        short.validate_for_runtime()

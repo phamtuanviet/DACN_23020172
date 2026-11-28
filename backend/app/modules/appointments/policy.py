@@ -167,6 +167,23 @@ def can_review(appointment: Appointment, actor: Actor, *, reviewed: bool) -> boo
     )
 
 
+def ensure_can_confirm_attendance(appointment: Appointment, actor: Actor, now: datetime) -> None:
+    """Xác nhận sẽ đến (UC23, FR-ATT-02): chỉ chủ lịch (403), lịch còn Đã đặt và chưa tới giờ
+    khám (409 INVALID_TRANSITION). Liên kết trong email dựng Actor của chủ lịch ở router, nên
+    kiểm tra này chạy giống hệt khi bệnh nhân đăng nhập."""
+    if not _is_owner(appointment, actor):
+        raise forbidden()
+    if appointment.status is not AppointmentStatus.BOOKED:
+        label = STATUS_LABELS[appointment.status].lower()
+        raise invalid_transition(
+            f"Lịch hẹn {label} nên không cần xác nhận nữa.", appointment.status
+        )
+    if appointment.start_at <= now:
+        raise invalid_transition(
+            "Đã tới giờ khám nên không xác nhận trực tuyến được nữa.", appointment.status
+        )
+
+
 def ensure_valid_status_change(
     appointment: Appointment, actor: Actor, target: AppointmentStatus, now: datetime
 ) -> None:

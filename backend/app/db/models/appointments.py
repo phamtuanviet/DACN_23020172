@@ -2,7 +2,8 @@
 
 Bảng: appointments (kèm 2 exclusion constraint), appointment_history, reviews, notifications.
 
-Cột, ràng buộc, chỉ mục theo ERD và docs mục 7.4.
+Cột, ràng buộc, chỉ mục theo ERD và docs mục 7.4; cột `attendance_confirmed_at`,
+`notifications.slot_offer_id` của phần mở rộng P3 (ERD cập nhật 26/10/2026).
 """
 
 from datetime import datetime
@@ -87,6 +88,8 @@ class Appointment(TimestampMixin, Base):
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
     doctor_note: Mapped[str | None] = mapped_column(String(1000))
     needs_attention: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # P3: bệnh nhân bấm "Tôi sẽ đến" (UC23); đổi giờ khám thì về NULL
+    attendance_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AppointmentHistory(CreatedAtMixin, Base):
@@ -95,6 +98,12 @@ class AppointmentHistory(CreatedAtMixin, Base):
     __tablename__ = "appointment_history"
     __table_args__ = (
         Index("ix_appointment_history_appointment_id_created_at", "appointment_id", "created_at"),
+        # P3: worker tìm khung vừa trống (hủy, đổi lịch) để mời người chờ
+        Index(
+            "ix_appointment_history_freed",
+            "created_at",
+            postgresql_where=text("action IN ('CANCEL', 'RESCHEDULE')"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -125,10 +134,12 @@ class Review(CreatedAtMixin, Base):
 
 
 class Notification(Base):
-    """Hàng đợi và nhật ký email (P1)."""
+    """Hàng đợi và nhật ký email (P1). Mỗi email thuộc đúng một lịch hẹn hoặc (P3) một lời mời
+    của danh sách chờ."""
 
     __tablename__ = "notifications"
     __table_args__ = (
+        CheckConstraint("(appointment_id IS NULL) <> (slot_offer_id IS NULL)", name="one_target"),
         # Mỗi lịch chỉ nhắc một lần (FR-NTF-02)
         Index(
             "uq_notifications_reminder",
@@ -145,8 +156,11 @@ class Notification(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    appointment_id: Mapped[int] = mapped_column(
+    appointment_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("appointments.id", ondelete="RESTRICT")
+    )
+    slot_offer_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("slot_offers.id", ondelete="RESTRICT")
     )
     type: Mapped[NotificationType] = mapped_column(Enum(NotificationType, name="notification_type"))
     recipient_email: Mapped[str] = mapped_column(String(255))

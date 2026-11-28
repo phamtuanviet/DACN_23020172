@@ -8,6 +8,7 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
 
 from app.core.validation import MAX_ID, no_nul, reasonable_datetime
 from app.db.enums import AppointmentStatus, Channel, HistoryAction, UserRole
+from app.modules.appointments.risk import RiskLevel
 from app.modules.catalog.schemas import DoctorRef
 
 
@@ -97,6 +98,10 @@ class AppointmentOut(BaseModel):
         description="Hạn đổi, hủy trực tuyến của bệnh nhân (giờ khám − 2 giờ); rỗng khi không còn "
         "là lịch Đã đặt"
     )
+    attendance_confirmed_at: datetime | None = Field(
+        description="Lúc bệnh nhân bấm “Tôi sẽ đến” (P3, UC23); rỗng khi chưa xác nhận hoặc lịch "
+        "vừa đổi giờ"
+    )
 
 
 class AppointmentPage(BaseModel):
@@ -120,6 +125,7 @@ class HistoryState(BaseModel):
     start_at: datetime | None = None
     end_at: datetime | None = None
     needs_attention: bool | None = None
+    attendance_confirmed: bool | None = None
 
 
 class HistoryEntry(BaseModel):
@@ -185,6 +191,9 @@ class ScheduleAppointment(BaseModel):
     patient: PatientBrief
     reason: str | None
     has_note: bool
+    attendance_confirmed_at: datetime | None = Field(
+        description="Bệnh nhân đã xác nhận sẽ đến (P3); bác sĩ không thấy nhãn nguy cơ vắng mặt"
+    )
 
 
 class TimeBlock(BaseModel):
@@ -227,11 +236,23 @@ class PatientContact(BaseModel):
     email: str
 
 
+class NoShowRisk(BaseModel):
+    """Nhãn nguy cơ vắng mặt kèm lý do (FR-ATT-03, BR-14): chỉ quản trị thấy, chỉ để ưu tiên gọi
+    điện xác nhận, không dùng cho quy tắc nào khác."""
+
+    level: RiskLevel
+    probability: float = Field(description="Xác suất vắng mặt ước tính, 0–1")
+    reasons: list[str] = Field(description="Lý do tính ra nhãn, quan trọng nhất trước")
+
+
 class AdminAppointmentOut(AppointmentOut):
     patient: PatientContact
     needs_attention: bool
     attention_source: AttentionSource | None = Field(
         description="Nguồn của lần gắn cờ gần nhất; rỗng khi chưa từng gắn cờ"
+    )
+    no_show_risk: NoShowRisk | None = Field(
+        description="Chỉ có ở lịch Đã đặt sắp tới (P3, FR-ATT-03)"
     )
 
 
@@ -240,3 +261,30 @@ class AdminAppointmentPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# ---------------------------------------------------------------------------- xác nhận tham dự (P3)
+AttendanceToken = Annotated[str, Field(min_length=10, max_length=100, pattern=r"^[A-Za-z0-9.]+$")]
+
+
+class AttendanceRequest(BaseModel):
+    """Token của liên kết trong email nhắc, đi trong body để không nằm trong URL (docs mục 5.10)."""
+
+    token: AttendanceToken
+
+
+class AttendanceView(BaseModel):
+    """Trang xác nhận tham dự mở từ email (UC23): không có họ tên, lý do khám, vì email có thể bị
+    chuyển tiếp. Mã check-in để bệnh nhân đưa lễ tân quét (FR-CHK-01)."""
+
+    code: str
+    status: AppointmentStatus
+    service: ServiceRef
+    doctor: DoctorRef
+    start_at: datetime
+    end_at: datetime
+    attendance_confirmed_at: datetime | None
+    can_cancel: bool = Field(description="Còn hủy trực tuyến được (trước giờ khám ít nhất 2 giờ)")
+    change_until: datetime | None
+    checkin_code: str | None = Field(description="Mã QR check-in; rỗng khi lịch không còn Đã đặt")
+    clinic_phone: str | None

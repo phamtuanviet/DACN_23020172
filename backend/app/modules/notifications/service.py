@@ -12,13 +12,27 @@ from datetime import datetime, timedelta
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import links
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.validation import is_plain_email
-from app.db.enums import AppointmentStatus, Channel, NotificationStatus, NotificationType
+from app.db.enums import (
+    AppointmentStatus,
+    Channel,
+    NotificationStatus,
+    NotificationType,
+    OfferStatus,
+)
 from app.db.models.appointments import Notification
 from app.modules.notifications import repository as repo
-from app.modules.notifications.content import AppointmentFacts, ClinicInfo, build_email
+from app.modules.notifications.content import (
+    AppointmentFacts,
+    ClinicInfo,
+    EmailContent,
+    OfferFacts,
+    build_email,
+    build_offer_email,
+)
 from app.modules.notifications.mailer import SEND_ERRORS, Mailer, render
 
 log = structlog.get_logger(__name__)
@@ -79,9 +93,19 @@ class NotificationSender:
             notification = await repo.claim_due(session, now)
             if notification is None:
                 return None
-            row = await repo.email_row(session, notification)
-            skip = await self._skip(session, notification, row, now)
-            if skip is not None or row is None:
+            content: EmailContent | None = None
+            if notification.slot_offer_id is not None:  # P3: lời mời của danh sách chờ
+                offer_row = await repo.offer_email_row(session, notification)
+                skip = await self._skip_offer(session, notification, offer_row, now)
+                if skip is None and offer_row is not None:
+                    content = build_offer_email(self._offer_facts(offer_row), self._clinic())
+            else:
+                row = await repo.email_row(session, notification)
+                skip = await self._skip(session, notification, row, now)
+                if skip is None and row is not None:
+                    facts = self._facts(row, notification.type)
+                    content = build_email(notification.type, facts, self._clinic(), now)
+            if skip is not None or content is None:
                 skip = skip or Skip("missing", "Không tìm thấy lịch hẹn.")
                 notification.status = NotificationStatus.FAILED
                 notification.last_error = skip.reason
@@ -93,7 +117,6 @@ class NotificationSender:
                 )
                 return False
             try:
-                content = build_email(notification.type, self._facts(row), self._clinic(), now)
                 await self._mailer.send(render(content, notification.recipient_email))
             except SEND_ERRORS as exc:
                 self._failed(notification, now, exc)
@@ -150,6 +173,44 @@ class NotificationSender:
             return Skip("recipient_limit", reason, alert=True)
         return None
 
+    async def _skip_offer(
+        self,
+        session: AsyncSession,
+        notification: Notification,
+        row: repo.OfferEmailRow | None,
+        now: datetime,
+    ) -> Skip | None:
+        """Lời mời đã kết thúc (đã đặt, bỏ qua, hết hạn) thì không gửi; còn lại như email khác,
+        kể cả giới hạn 5 email/giờ/địa chỉ."""
+        if row is None:
+            return Skip("missing", "Không tìm thấy lời mời.")
+        if row.patient_anonymized:
+            return Skip("anonymized", "Tài khoản bệnh nhân đã xóa.")
+        if row.offer.status is not OfferStatus.OFFERED or row.offer.expires_at <= now:
+            return Skip("offer_closed", "Lời mời đã kết thúc nên không gửi nữa.")
+        if not is_plain_email(notification.recipient_email):
+            return Skip("bad_recipient", "Địa chỉ email không hợp lệ.", alert=True)
+        if not self._settings.is_development and notification.recipient_email.lower().endswith(
+            LOCAL_DOMAIN
+        ):
+            return Skip(
+                "local_domain", "Bỏ qua địa chỉ thuộc tên miền .local (chỉ gửi ở development)."
+            )
+        since = now - RECIPIENT_WINDOW
+        if await repo.sent_count(session, notification.recipient_email, since) >= RECIPIENT_LIMIT:
+            reason = f"Đã gửi {RECIPIENT_LIMIT} email trong 1 giờ tới địa chỉ này."
+            return Skip("recipient_limit", reason, alert=True)
+        return None
+
+    def _offer_facts(self, row: repo.OfferEmailRow) -> OfferFacts:
+        return OfferFacts(
+            service_name=row.service_name,
+            doctor_name=row.doctor_name,
+            start_at=row.offer.start_at,
+            end_at=row.offer.end_at,
+            expires_at=row.offer.expires_at,
+        )
+
     async def _drop_stale(self) -> None:
         """Email chờ quá 24 giờ đã cũ: bỏ hết bằng một câu lệnh, để sau một lần worker ngừng lâu
         thư mới không phải xếp sau cả hàng tồn (docs mục 10.5)."""
@@ -189,8 +250,15 @@ class NotificationSender:
             age = int((self._clock.now() - oldest).total_seconds())
             log.warning("notification.backlog", oldest_pending_s=age)
 
-    def _facts(self, row: repo.EmailRow) -> AppointmentFacts:
+    def _facts(self, row: repo.EmailRow, notification_type: NotificationType) -> AppointmentFacts:
         appointment = row.appointment
+        token = (
+            links.attendance_token(
+                links.signing_key(self._settings), appointment.id, appointment.start_at
+            )
+            if notification_type is NotificationType.REMINDER
+            else None
+        )
         return AppointmentFacts(
             appointment_id=appointment.id,
             code=appointment.code,
@@ -199,6 +267,7 @@ class NotificationSender:
             start_at=appointment.start_at,
             end_at=appointment.end_at,
             by_clinic=row.changed_by is Channel.ADMIN,
+            attendance_token=token,
         )
 
     def _clinic(self) -> ClinicInfo:

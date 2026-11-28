@@ -1,4 +1,5 @@
-"""Nội dung 4 loại email (SRS mục 7.4, thiết kế S-email): hàm thuần, không I/O, để test được.
+"""Nội dung 5 loại email (SRS mục 7.4, thiết kế S-email): hàm thuần, không I/O, để test được.
+Loại thứ năm là lời mời của danh sách chờ (P3); email nhắc có thêm hai nút xác nhận tham dự.
 
 Không chứa lý do khám hay ghi chú của bác sĩ (dữ liệu sức khỏe), vì hộp thư nằm ngoài tầm kiểm soát
 của phòng khám. Cũng không chứa họ tên: email đăng ký chưa được xác minh, nên không đưa chữ do người
@@ -21,6 +22,19 @@ class AppointmentFacts:
     start_at: datetime
     end_at: datetime
     by_clinic: bool = False  # đổi, hủy do phòng khám (quản trị) thực hiện
+    # P3: token liên kết "Tôi sẽ đến", "Không đến được" của email nhắc (FR-ATT-01), ký lúc gửi
+    attendance_token: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OfferFacts:
+    """Lời mời giữ khung của danh sách chờ (P3, FR-WL-02)."""
+
+    service_name: str
+    doctor_name: str
+    start_at: datetime
+    end_at: datetime
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,16 +140,65 @@ def build_email(
         )
 
     relative = _relative_day(facts.start_at, now)
+    links = [view, Link("Đổi hoặc hủy", view.url)]
+    notes = [
+        "Đến trước 10 phút và đọc mã lịch hẹn cho lễ tân.",
+        f"Không đến được? Đổi hoặc hủy trước {deadline} để nhường khung cho người khác.",
+    ]
+    if facts.attendance_token:
+        # Token nằm sau dấu # nên không gửi lên server khi mở trang (docs mục 5.10).
+        attend = f"{base_url}/attendance#t={facts.attendance_token}"
+        links = [
+            Link("Tôi sẽ đến", f"{attend}&a=confirm"),
+            Link("Không đến được", f"{attend}&a=decline"),
+            view,
+        ]
+        notes = [
+            "Bấm “Tôi sẽ đến” để phòng khám biết bạn sẽ đến. “Không đến được” hủy lịch giúp bạn "
+            f"và nhường khung cho người đang chờ (hủy trực tuyến trước {deadline}).",
+            "Khi đến, đưa mã QR check-in trên trang vừa mở hoặc trong Lịch của tôi cho lễ tân "
+            "quét; không quét được thì đọc mã lịch hẹn.",
+        ]
     return replace(
         base,
         subject=f"Nhắc lịch: {relative or day_short} {start:%H:%M} khám với {facts.doctor_name}",
         heading=f"{relative.capitalize()} bạn có lịch khám" if relative else "Bạn sắp có lịch khám",
         intro="Phòng khám nhắc bạn lịch hẹn sắp tới:",
         day=f"{relative.capitalize()} · {base.day}" if relative else base.day,
-        links=[view, Link("Đổi hoặc hủy", view.url)],
-        notes=[
-            "Đến trước 10 phút và đọc mã lịch hẹn cho lễ tân.",
-            f"Không đến được? Đổi hoặc hủy trước {deadline} để nhường khung cho người khác.",
-        ],
+        links=links,
+        notes=notes,
         as_list=True,
+    )
+
+
+def build_offer_email(facts: OfferFacts, clinic: ClinicInfo) -> EmailContent:
+    """Lời mời của danh sách chờ (P3, UC21 bước 5): khung đang được giữ riêng cho bạn đến giờ hết
+    hạn; đặt bằng một lần bấm trong Lịch của tôi."""
+    start, end = to_local(facts.start_at), to_local(facts.end_at)
+    until = to_local(facts.expires_at)
+    base_url = clinic.base_url.rstrip("/")
+    return EmailContent(
+        greeting="Chào bạn,",
+        day=format_date(start.date()),
+        time=f"{start:%H:%M} – {end:%H:%M}",
+        what=f"{facts.service_name} · {facts.doctor_name}",
+        code="",
+        clinic=clinic.name,
+        address=clinic.address,
+        footer=" · ".join(part for part in (clinic.name, clinic.address, clinic.phone) if part),
+        subject=(
+            f"Có chỗ trống {format_day(start.date())} lúc {start:%H:%M}, "
+            f"giữ cho bạn đến {until:%H:%M}"
+        ),
+        heading="Có chỗ trống cho bạn",
+        intro=(
+            "Một khung giờ bạn đang chờ vừa trống. Phòng khám giữ khung này riêng cho bạn đến "
+            f"{until:%H:%M}:"
+        ),
+        links=[Link("Đặt ngay", f"{base_url}/me/appointments")],
+        notes=[
+            f"Sau {until:%H:%M}, khung được mời cho người chờ kế tiếp; bạn vẫn còn trong danh sách "
+            "chờ nếu chưa đặt.",
+            "Không cần chờ nữa? Hủy lượt chờ trong Lịch của tôi.",
+        ],
     )

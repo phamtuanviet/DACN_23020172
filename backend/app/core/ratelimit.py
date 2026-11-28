@@ -2,11 +2,15 @@
 
 - Đăng nhập: 10 lần/phút/IP; đăng ký 5 lần/phút/IP (tạo tài khoản rác, tốn CPU băm mật khẩu);
   refresh 60 lần/phút/IP; đổi mật khẩu 5 lần/phút/IP (chặn đoán mật khẩu cũ bằng token bị lộ).
-- IP thật lấy từ `request.client`: ở staging/production Uvicorn chạy
-  `--proxy-headers` sau Caddy, và Caddy chỉ tin IP của Cloudflare (docs mục 11.3).
+- IP thật lấy từ `request.client`: ở staging/production Uvicorn chạy `--proxy-headers` sau Caddy;
+  Caddy chỉ tin IP của Cloudflare và ghi đè `X-Forwarded-For` bằng IP thật, nên client không giả
+  được IP để lách giới hạn (docs mục 11.3).
 - Valkey lỗi thì không chặn người dùng (swallow_errors) mà tạm đếm trong bộ nhớ tiến trình.
-- Đặt, đổi, hủy lịch (cả xác nhận đề xuất của Agent) và gửi đánh giá: chung một bộ đếm 10
-  lần/phút/người dùng (mỗi lần sinh email; chặn spam email và dò id).
+- Đặt, đổi, hủy lịch (cả xác nhận đề xuất của Agent), gửi đánh giá và các thao tác ghi của danh
+  sách chờ (đăng ký, hủy chờ, đặt hoặc bỏ qua lời mời): chung một bộ đếm 10 lần/phút/người dùng
+  (mỗi lần sinh email; chặn spam email và dò id).
+- Trang xác nhận tham dự mở từ email (P3, không cần đăng nhập): chung một bộ đếm 20 lần/phút/IP,
+  làm chậm việc dò token.
 - Vượt giới hạn: slowapi ném RateLimitExceeded (HTTP 429), handler chung đổi thành `RATE_LIMITED`.
 
 Còn lại: giới hạn API chung 300 lần/phút/người dùng cho mọi endpoint cần đăng nhập.
@@ -23,6 +27,8 @@ REGISTER_LIMIT = "5/minute"
 REFRESH_LIMIT = "60/minute"
 PASSWORD_CHANGE_LIMIT = "5/minute"
 APPOINTMENT_WRITE_LIMIT = "10/minute"
+ATTENDANCE_LIMIT = "20/minute"  # P3: trang xác nhận tham dự mở từ email, không cần đăng nhập
+DISPLAY_LIMIT = "60/minute"  # P3: màn hình chờ công khai (tải lại 10 giây một lần khi mất SSE)
 
 
 def user_or_ip(request: Request) -> str:
@@ -46,3 +52,6 @@ limiter = Limiter(
 appointment_write_limit = limiter.shared_limit(
     APPOINTMENT_WRITE_LIMIT, scope="appointment-write", key_func=user_or_ip
 )
+
+attendance_limit = limiter.shared_limit(ATTENDANCE_LIMIT, scope="attendance")
+display_limit = limiter.limit(DISPLAY_LIMIT)

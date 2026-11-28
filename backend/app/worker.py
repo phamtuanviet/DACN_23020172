@@ -17,6 +17,7 @@ from app.core.observability import init_sentry
 from app.modules.agent.jobs import expire_proposals, purge_old_conversations
 from app.modules.auth.jobs import purge_expired_tokens
 from app.modules.notifications.jobs import enqueue_reminders, send_notifications
+from app.modules.waitlist.jobs import match_waitlist, sweep_waitlist
 
 log = structlog.get_logger("worker")
 
@@ -28,6 +29,8 @@ def build_scheduler(timezone: str) -> AsyncIOScheduler:
     scheduler.add_job(send_notifications, IntervalTrigger(seconds=30), id="send_notifications")
     scheduler.add_job(enqueue_reminders, IntervalTrigger(minutes=5), id="enqueue_reminders")
     scheduler.add_job(expire_proposals, IntervalTrigger(minutes=1), id="expire_proposals")
+    scheduler.add_job(match_waitlist, IntervalTrigger(seconds=30), id="match_waitlist")
+    scheduler.add_job(sweep_waitlist, IntervalTrigger(minutes=10), id="sweep_waitlist")
     scheduler.add_job(purge_expired_tokens, CronTrigger(hour=3), id="purge_expired_tokens")
     scheduler.add_job(
         purge_old_conversations, CronTrigger(hour=3, minute=15), id="purge_old_conversations"

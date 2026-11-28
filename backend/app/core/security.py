@@ -151,6 +151,20 @@ class CurrentUser:
     id: int
     role: UserRole
     full_name: str
+    expires_at: datetime  # hạn access token của request: luồng SSE không sống quá hạn này
+
+
+async def load_active_user(user_id: int) -> User | None:
+    """Dòng users nếu tài khoản còn dùng được (chưa khóa, chưa ẩn danh), không thì None.
+
+    Dùng session riêng, ngắn, để không mở sẵn transaction trên session của request
+    (service tự `begin()` transaction của mình).
+    """
+    async with get_sessionmaker()() as session:
+        user = await session.get(User, user_id)
+    if user is None or not user.is_active or user.anonymized_at is not None:
+        return None
+    return user
 
 
 async def get_current_user(
@@ -159,21 +173,18 @@ async def get_current_user(
     clock: ClockDep,
     settings: SettingsDep,
 ) -> CurrentUser:
-    """Giải mã access token rồi đọc lại dòng users để tài khoản bị khóa mất quyền ngay (docs 4.6).
-
-    Dùng session riêng, ngắn, để không mở sẵn transaction trên session của request
-    (service tự `begin()` transaction của mình).
-    """
+    """Giải mã access token rồi đọc lại dòng users: tài khoản bị khóa mất quyền ngay (docs 4.6)."""
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise _unauthenticated()
     claims = decode_access_token(credentials.credentials, clock.now(), settings)
-    async with get_sessionmaker()() as session:
-        user = await session.get(User, claims.user_id)
-    if user is None or not user.is_active or user.anonymized_at is not None:
+    user = await load_active_user(claims.user_id)
+    if user is None:
         raise _unauthenticated()
     structlog.contextvars.bind_contextvars(user_id=user.id)
     request.state.user_id = user.id  # khóa đếm của giới hạn tốc độ theo người dùng
-    return CurrentUser(id=user.id, role=user.role, full_name=user.full_name)
+    return CurrentUser(
+        id=user.id, role=user.role, full_name=user.full_name, expires_at=claims.expires_at
+    )
 
 
 CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]

@@ -19,6 +19,8 @@ async def test_seed_fills_an_empty_database_once(
     counts = await seed_database(db, clock)
     appointments = counts.pop("lịch hẹn")
     reviews = counts.pop("đánh giá")
+    full_saturday = counts.pop("lịch lấp kín sáng thứ Bảy (demo danh sách chờ)")
+    checkin_today = counts.pop("lịch hôm nay (demo check-in)")
     assert counts == {
         "chuyên khoa": 6,
         "dịch vụ": 20,
@@ -30,6 +32,8 @@ async def test_seed_fills_an_empty_database_once(
     }
     assert appointments >= 40  # mỗi bệnh nhân mẫu 1–2 lịch, bỏ những lượt trùng giờ
     assert reviews >= 10  # khoảng 60% lịch Đã khám, trừ tài khoản demo
+    assert full_saturday >= 5  # P3: sáng thứ Bảy kín lịch của bác sĩ demo (danh sách chờ)
+    assert checkin_today >= 1  # P3: TEST_NOW là sáng thứ Bảy, bác sĩ demo còn khung hôm nay
     with pytest.raises(RuntimeError):
         await seed_database(db, clock)
 

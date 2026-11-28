@@ -283,7 +283,18 @@ GIVEN_NAMES = {
 }
 
 APPOINTMENT_PATIENTS = 45  # số bệnh nhân mẫu có lịch sắp tới
+PAST_DAYS = 42  # lịch đã qua mô phỏng trong 6 tuần trước (đủ lịch sử cho điểm nguy cơ, P3)
 PAST_PATIENTS = 50  # số bệnh nhân mẫu có lịch đã qua (Đã khám, Vắng mặt, Đã hủy)
+# P3: mỗi bệnh nhân giả một "thói quen" (tỷ lệ vắng mặt, tỷ lệ xác nhận tham dự) để lịch sử có quy
+# luật cho điểm nguy cơ vắng mặt; dữ liệu vẫn là giả lập (PRD mục 10).
+PATIENT_HABITS = (
+    (0.7, 0.04, 0.75),
+    (0.2, 0.15, 0.5),
+    (0.1, 0.45, 0.2),
+)  # (tỷ trọng, vắng, xác nhận)
+DEMO_DOCTOR = "minh.tran@demo.local"  # bác sĩ của kịch bản demo danh sách chờ, check-in
+DEMO_SERVICE = "Khám da liễu tổng quát"
+CHECKIN_DEMO_PATIENTS = ("benhnhan01@demo.local", "benhnhan02@demo.local", "benhnhan03@demo.local")
 CANCEL_REASONS: list[str | None] = [
     "Bận việc đột xuất",
     "Đã khỏi, không cần khám",
@@ -361,6 +372,8 @@ async def seed_database(
 
     appointment_count = await seed_appointments(session, clock)
     review_count = await seed_reviews(session, clock)
+    extension = await seed_extension(session, clock)
+    today_codes = await seed_demo_today(session, clock)
     return {
         "chuyên khoa": len(specialties),
         "dịch vụ": len(services),
@@ -371,13 +384,15 @@ async def seed_database(
         "quản trị": len(admins),
         "lịch hẹn": appointment_count,
         "đánh giá": review_count,
+        "lịch lấp kín sáng thứ Bảy (demo danh sách chờ)": extension,
+        "lịch hôm nay (demo check-in)": len(today_codes),
     }
 
 
 async def seed_appointments(session: AsyncSession, clock: Clock) -> int:
     """Lịch hẹn mẫu, đặt và xử lý qua chính AppointmentService như người dùng thật.
 
-    - Lịch đã qua trong 2 tuần trước: đặt "lúc đó" bằng đồng hồ tua lùi, rồi đi hết vòng đời
+    - Lịch đã qua trong 6 tuần trước: đặt "lúc đó" bằng đồng hồ tua lùi, rồi đi hết vòng đời
       (Đã khám, Vắng mặt, Đã hủy) nên lịch sử thay đổi có mốc thời gian hợp lý.
     - Lịch sắp tới trong 2 tuần tới; một phần được bệnh nhân đổi giờ hoặc hủy.
 
@@ -443,7 +458,7 @@ async def seed_reviews(session: AsyncSession, clock: Clock) -> int:
     now = clock.now()
     rng = random.Random(RANDOM_SEED + 2)
     seed_clock = _SeedClock(now)
-    reports = ReportService(session, seed_clock)
+    reports = ReportService(session, seed_clock, get_settings())
     created = 0
     for appointment_id, patient_id, end_at in rows:
         if rng.random() >= REVIEW_SHARE:
@@ -459,6 +474,162 @@ async def seed_reviews(session: AsyncSession, clock: Clock) -> int:
         )
         created += 1
     return created
+
+
+def patient_habit(patient_id: int) -> tuple[float, float]:
+    """(tỷ lệ vắng mặt, tỷ lệ xác nhận tham dự) cố định theo bệnh nhân, chọn theo PATIENT_HABITS."""
+    roll = random.Random(RANDOM_SEED * 31 + patient_id).random()
+    for share, no_show, confirm in PATIENT_HABITS:
+        if roll < share:
+            return no_show, confirm
+        roll -= share
+    return PATIENT_HABITS[-1][1], PATIENT_HABITS[-1][2]
+
+
+async def _demo_ids(session: AsyncSession) -> tuple[int, int] | None:
+    """(bác sĩ, dịch vụ) của kịch bản demo; database seed cũ không có thì None."""
+    row = (
+        await session.execute(
+            select(User.id, Service.id)
+            .join(DoctorService, DoctorService.doctor_id == User.id)
+            .join(Service, Service.id == DoctorService.service_id)
+            .where(User.email == DEMO_DOCTOR, Service.name == DEMO_SERVICE)
+        )
+    ).one_or_none()
+    return (row[0], row[1]) if row else None
+
+
+async def _patients_by_email(session: AsyncSession, emails: list[str]) -> list[int]:
+    rows = (await session.execute(select(User.id, User.email).where(User.email.in_(emails)))).all()
+    by_email = {email: user_id for user_id, email in rows}
+    return [by_email[e] for e in emails if e in by_email]
+
+
+async def seed_extension(session: AsyncSession, clock: Clock) -> int:
+    """Dữ liệu mẫu cho demo danh sách chờ (P3, UC21): lấp kín sáng thứ Bảy gần nhất (cách hôm nay
+    ít nhất 2 ngày) của BS. Trần Minh với dịch vụ khám da liễu tổng quát, bằng các bệnh nhân mẫu
+    khác tài khoản demo. Đặt qua AppointmentService như người dùng thật; trả số lịch đã đặt.
+
+    Chạy được riêng trên database đã nạp seed (lệnh `seed-extension`)."""
+    from app.modules.appointments.schemas import BookRequest
+    from app.modules.appointments.service import AppointmentService
+    from app.modules.scheduling.service import AvailabilityQuery, SchedulingService
+
+    settings = get_settings()
+    now = clock.now()
+    today = to_local(now).date()
+    saturday = today + timedelta(days=(6 - today.isoweekday()) % 7)
+    if saturday - today < timedelta(days=2):
+        saturday += timedelta(days=7)
+    async with session.begin():
+        ids = await _demo_ids(session)
+        patients = list(
+            (
+                await session.execute(
+                    select(User.id)
+                    .where(
+                        User.role == UserRole.PATIENT,
+                        User.email.like("%@demo.local"),
+                        User.email != DEMO_PATIENT[0],
+                    )
+                    .order_by(User.id)
+                )
+            ).scalars()
+        )
+    if ids is None:
+        return 0
+    doctor_id, service_id = ids
+    scheduling = SchedulingService(session, clock, settings)
+    appointments = AppointmentService(session, clock, settings)
+    rng = random.Random(RANDOM_SEED + 3)
+    rng.shuffle(patients)
+    created: list[int] = []
+    result = await scheduling.availability(
+        AvailabilityQuery(
+            service_id, doctor_id, date_from=saturday, time_from=MORNING[0], time_to=time(12)
+        )
+    )
+    for slot in result.days[0].slots:
+        for patient_id in list(patients):
+            try:
+                booked = await appointments.book(
+                    Actor(patient_id, UserRole.PATIENT, Channel.WEB),
+                    BookRequest(service_id=service_id, doctor_id=doctor_id, start_at=slot.start_at),
+                )
+            except AppError:  # đủ 3 lịch hoặc trùng giờ: thử người khác
+                patients.remove(patient_id)
+                continue
+            created.append(booked.id)
+            patients.remove(patient_id)
+            break
+    if created:
+        async with session.begin():
+            await session.execute(
+                delete(Notification).where(Notification.appointment_id.in_(created))
+            )
+    return len(created)
+
+
+async def seed_demo_today(session: AsyncSession, clock: Clock) -> list[tuple[str, str]]:
+    """Lịch hôm nay cho demo check-in (P3, UC22): ba bệnh nhân mẫu (ưu tiên benhnhan01–03, ai đã
+    đủ 3 lịch thì lấy người kế tiếp) ở các khung trống kế tiếp của BS. Trần Minh, bắt đầu sau 15
+    phút nữa. Hôm nay nghỉ hoặc hết khung thì không đặt gì. Trả (mã lịch, email bệnh nhân); chạy
+    lại trước buổi demo bằng lệnh `seed-demo-today`."""
+    from app.modules.appointments.schemas import BookRequest
+    from app.modules.appointments.service import AppointmentService
+    from app.modules.scheduling.service import AvailabilityQuery, SchedulingService
+
+    settings = get_settings()
+    now = clock.now()
+    today = to_local(now).date()
+    async with session.begin():
+        ids = await _demo_ids(session)
+        rows = (
+            await session.execute(
+                select(User.id, User.email)
+                .where(
+                    User.role == UserRole.PATIENT,
+                    User.email.like("%@demo.local"),
+                    User.email != DEMO_PATIENT[0],
+                    User.is_active.is_(True),
+                )
+                .order_by(User.id)
+            )
+        ).all()
+    if ids is None:
+        return []
+    preferred = {email: index for index, email in enumerate(CHECKIN_DEMO_PATIENTS)}
+    candidates = sorted(rows, key=lambda row: (preferred.get(row[1], len(preferred)), row[0]))
+    doctor_id, service_id = ids
+    result = await SchedulingService(session, clock, settings).availability(
+        AvailabilityQuery(service_id, doctor_id, date_from=today)
+    )
+    slots = [s for s in result.days[0].slots if s.start_at >= now + timedelta(minutes=15)]
+    appointments = AppointmentService(session, clock, settings)
+    booked: list[tuple[str, str]] = []
+    created: list[int] = []
+    for patient_id, email in candidates:
+        if len(booked) == len(CHECKIN_DEMO_PATIENTS) or not slots:
+            break
+        slot = slots[0]
+        try:
+            appointment = await appointments.book(
+                Actor(patient_id, UserRole.PATIENT, Channel.WEB),
+                BookRequest(service_id=service_id, doctor_id=doctor_id, start_at=slot.start_at),
+            )
+        except AppError as err:
+            if err.code == "SLOT_TAKEN":  # khung vừa bị đặt: bỏ khung, người này thử lại sau
+                slots.pop(0)
+            continue  # đủ 3 lịch hoặc trùng giờ: sang người kế tiếp
+        slots.pop(0)
+        booked.append((appointment.code, email))
+        created.append(appointment.id)
+    if created:
+        async with session.begin():
+            await session.execute(
+                delete(Notification).where(Notification.appointment_id.in_(created))
+            )
+    return booked
 
 
 @dataclass
@@ -503,7 +674,7 @@ class _AppointmentSeeder:
         self._rng = rng
 
     async def past(self, patients: list[int]) -> list[int]:
-        """Mô phỏng 2 tuần trước theo dòng thời gian: mỗi việc (đặt, đến, khám xong, vắng mặt,
+        """Mô phỏng 6 tuần trước theo dòng thời gian: mỗi việc (đặt, đến, khám xong, vắng mặt,
         hủy) chạy đúng thứ tự với đồng hồ tua tới lúc đó, nên giới hạn 3 lịch, khung trống, hạn
         hủy 2 giờ đều được kiểm như thật; khung bị hủy trả lại cho người đặt sau."""
         today = to_local(self._now).date()
@@ -516,11 +687,11 @@ class _AppointmentSeeder:
         created: list[int] = []
         for index, patient_id in enumerate(patients):
             # tài khoản demo (bệnh nhân đầu tiên) luôn có đủ lịch sử để demo
-            for _ in range(3 if index == 0 else self._rng.choice([2, 2, 3, 3, 4])):
-                day = _weekday(today - timedelta(days=self._rng.randint(1, 13)), step=-1)
-                # đặt trước 1–6 ngày, trong khoảng 07:00–21:00
+            for _ in range(4 if index == 0 else self._rng.choice([3, 4, 5, 6, 7])):
+                day = _weekday(today - timedelta(days=self._rng.randint(1, PAST_DAYS)), step=-1)
+                # đặt trước 1–12 ngày, trong khoảng 07:00–21:00
                 booked_at = local_datetime(
-                    day - timedelta(days=self._rng.randint(1, 6)), time(7)
+                    day - timedelta(days=self._rng.randint(1, 12)), time(7)
                 ) + timedelta(minutes=self._rng.randint(0, 14 * 60))
                 schedule(_Event(booked_at, "book", patient_id, day=day))
 
@@ -531,7 +702,8 @@ class _AppointmentSeeder:
                 appointment = await self._book(event.patient_id, event.day)
                 if appointment is not None:
                     created.append(appointment.id)
-                    schedule(self._outcome(appointment, event.patient_id, booked_at=at))
+                    for follow in self._outcome(appointment, event.patient_id, booked_at=at):
+                        schedule(follow)
             elif event.appointment is not None:
                 follow_up = await self._apply(event)
                 if follow_up is not None:
@@ -540,19 +712,35 @@ class _AppointmentSeeder:
 
     def _outcome(
         self, appointment: "AppointmentOut", patient_id: int, *, booked_at: datetime
-    ) -> "_Event":
-        """Kết quả buổi khám: khoảng 70% đã khám, 10% vắng mặt, 20% bệnh nhân hủy trước."""
+    ) -> "list[_Event]":
+        """Kết quả buổi khám: khoảng 20% bệnh nhân hủy trước; còn lại vắng mặt hay đến khám theo
+        thói quen của bệnh nhân (P3), người đã bấm "Tôi sẽ đến" ít vắng hơn hẳn."""
         roll = self._rng.random()
         cancel_at = appointment.start_at - timedelta(hours=self._rng.randint(3, 36))
         if roll < 0.2 and cancel_at > booked_at:
-            return _Event(cancel_at, "cancel", patient_id, appointment=appointment)
-        if roll < 0.3:
-            return _Event(
-                appointment.start_at + timedelta(minutes=20), "no_show", patient_id, appointment
+            return [_Event(cancel_at, "cancel", patient_id, appointment=appointment)]
+        no_show_rate, confirm_rate = patient_habit(patient_id)
+        events: list[_Event] = []
+        confirm_at = appointment.start_at - timedelta(minutes=self._rng.randint(120, 24 * 60))
+        confirmed = confirm_at > booked_at and self._rng.random() < confirm_rate
+        if confirmed:
+            events.append(_Event(confirm_at, "confirm", patient_id, appointment))
+        lead_days = (appointment.start_at - booked_at).total_seconds() / 86_400
+        # đặt càng sớm càng dễ quên (giả lập): 1 ngày ×0,7 … 12 ngày ×1,8
+        lead_factor = 0.6 + 0.1 * min(lead_days, 12)
+        if self._rng.random() < no_show_rate * (0.4 if confirmed else 1.4) * lead_factor:
+            events.append(
+                _Event(
+                    appointment.start_at + timedelta(minutes=20), "no_show", patient_id, appointment
+                )
             )
-        return _Event(
-            appointment.start_at - timedelta(minutes=10), "arrive", patient_id, appointment
-        )
+        else:
+            events.append(
+                _Event(
+                    appointment.start_at - timedelta(minutes=10), "arrive", patient_id, appointment
+                )
+            )
+        return events
 
     async def _apply(self, event: "_Event") -> "_Event | None":
         """Thực hiện một việc của bác sĩ hoặc bệnh nhân; trả việc kế tiếp nếu có."""
@@ -562,6 +750,9 @@ class _AppointmentSeeder:
         assert appointment is not None
         if event.action == "cancel":
             await self._cancel(event.patient_id, appointment.id)
+            return None
+        if event.action == "confirm":
+            await self._confirm(event.patient_id, appointment.id)
             return None
         doctor = Actor(appointment.doctor.id, UserRole.DOCTOR, Channel.WEB)
         status = {
@@ -600,6 +791,8 @@ class _AppointmentSeeder:
                     await self._reschedule(patient_id, appointment)
                 elif roll < 0.25:
                     await self._cancel(patient_id, appointment.id)
+                elif self._rng.random() < patient_habit(patient_id)[1] * 0.5:
+                    await self._confirm(patient_id, appointment.id)  # xác nhận sớm trong app
         return created
 
     async def _book(self, patient_id: int, day: date) -> "AppointmentOut | None":
@@ -644,6 +837,13 @@ class _AppointmentSeeder:
         with contextlib.suppress(AppError):  # trùng lịch khác của chính bệnh nhân: giữ lịch cũ
             await self._appointments.reschedule(
                 Actor(patient_id, UserRole.PATIENT, Channel.WEB), appointment.id, request
+            )
+
+    async def _confirm(self, patient_id: int, appointment_id: int) -> None:
+        """Bệnh nhân bấm "Tôi sẽ đến" (P3, UC23); lịch vừa bị hủy thì bỏ qua."""
+        with contextlib.suppress(AppError):
+            await self._appointments.confirm_attendance(
+                Actor(patient_id, UserRole.PATIENT, Channel.WEB), appointment_id
             )
 
     async def _cancel(self, patient_id: int, appointment_id: int) -> None:
@@ -699,12 +899,12 @@ async def _seed_doctors(
 
 
 def _seed_shifts(session: AsyncSession, doctor_ids: list[int], today: date) -> int:
-    """Ca làm hiệu lực từ 2 tuần trước tới 6 tuần sau (docs mục 7.5).
+    """Ca làm hiệu lực từ 7 tuần trước tới 6 tuần sau (docs mục 7.5).
 
     Bác sĩ chẵn: thứ Hai–Sáu cả ngày; bác sĩ lẻ: thứ Ba, thứ Năm chỉ buổi sáng. Ai cũng làm
     sáng thứ Bảy, giống giờ mở cửa trên trang chủ.
     """
-    valid_from, valid_to = today - timedelta(days=14), today + timedelta(days=42)
+    valid_from, valid_to = today - timedelta(days=PAST_DAYS + 7), today + timedelta(days=42)
     count = 0
     for index, doctor_id in enumerate(doctor_ids):
         for weekday in range(1, 7):

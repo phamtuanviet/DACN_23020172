@@ -68,8 +68,12 @@ class AgentProposal(CreatedAtMixin, Base):
 
     __tablename__ = "agent_proposals"
     __table_args__ = (
-        # Đổi, hủy phải chỉ rõ lịch nào; BOOK gán lịch sau khi xác nhận thành công
-        CheckConstraint("type = 'BOOK' OR appointment_id IS NOT NULL", name="appointment_required"),
+        # Đổi, hủy phải chỉ rõ lịch nào; BOOK gán lịch sau khi xác nhận thành công; WAITLIST (P3)
+        # tạo lượt chờ chứ không tạo lịch
+        CheckConstraint(
+            "type IN ('BOOK', 'WAITLIST') OR appointment_id IS NOT NULL",
+            name="appointment_required",
+        ),
         # FK có chỉ mục để job dọn hội thoại cũ (CASCADE) không quét tuần tự cả bảng
         Index("ix_agent_proposals_conversation_id", "conversation_id"),
         Index(

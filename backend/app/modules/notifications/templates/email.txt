@@ -8,8 +8,8 @@
 {{ c.time }}{% if c.struck %} (đã hủy){% endif %}
 {{ c.what }}
 {% if c.address %}{{ c.address }}
-{% endif %}Mã lịch hẹn: {{ c.code }}
-{% for link in c.links %}
+{% endif %}{% if c.code %}Mã lịch hẹn: {{ c.code }}
+{% endif %}{% for link in c.links %}
 {{ link.label }}: {{ link.url }}
 {%- endfor %}
 {% for note in c.notes %}

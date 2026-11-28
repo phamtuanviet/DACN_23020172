@@ -23,7 +23,7 @@
         <div style="margin:6px 0;font-size:28px;line-height:34px;font-weight:700;color:{{ '#4B5A5E' if c.struck else '#0B5753' }};{{ 'text-decoration:line-through;' if c.struck else '' }}">{{ c.time }}</div>
         <div>{{ c.what }}</div>
         {%- if c.address %}<div>{{ c.address }}</div>{% endif %}
-        <div style="margin-top:6px;font-size:14px;color:{{ '#4B5A5E' if c.struck else '#0B5753' }};">Mã lịch hẹn: <b>{{ c.code }}</b></div>
+        {%- if c.code %}<div style="margin-top:6px;font-size:14px;color:{{ '#4B5A5E' if c.struck else '#0B5753' }};">Mã lịch hẹn: <b>{{ c.code }}</b></div>{% endif %}
       </td></tr>
     </table>
     {%- for link in c.links %}

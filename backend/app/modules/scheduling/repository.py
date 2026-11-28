@@ -1,8 +1,10 @@
-"""Truy vấn của module scheduling (chỉ đọc): ca làm, ngày nghỉ, lịch BOOKED/ARRIVED.
+"""Truy vấn của module scheduling (chỉ đọc): ca làm, ngày nghỉ, lịch BOOKED/ARRIVED, lời mời đang
+giữ khung của danh sách chờ (P3).
 
 Không ra quyết định nghiệp vụ (docs mục 4.2). Ba truy vấn ở docs mục 5.1, mỗi truy vấn dùng một
 chỉ mục của ERD mục 5.3: `shifts (doctor_id, weekday)`, `time_offs (doctor_id, start_at)`,
-`appointments (doctor_id, start_at)`.
+`appointments (doctor_id, start_at)`; lời mời dùng `slot_offers (doctor_id, start_at)` khi OFFERED.
+Bảng `slot_offers` do module waitlist ghi; ở đây chỉ đọc (docs mục 4.4, 5.8).
 """
 
 from collections.abc import Sequence
@@ -12,11 +14,12 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.enums import AppointmentStatus
+from app.db.enums import AppointmentStatus, OfferStatus
 from app.db.models.appointments import Appointment
 from app.db.models.catalog import DoctorService, Specialty
 from app.db.models.schedule import Shift, TimeOff
 from app.db.models.users import Doctor, User
+from app.db.models.waitlist import SlotOffer
 from app.modules.scheduling.engine import Interval, ShiftRule
 
 ACTIVE_STATUSES = (AppointmentStatus.BOOKED, AppointmentStatus.ARRIVED)
@@ -127,6 +130,34 @@ async def booked_overlapping(
     )
     if exclude_appointment_id is not None:
         stmt = stmt.where(Appointment.id != exclude_appointment_id)
+    result: dict[int, list[Interval]] = {}
+    for doctor_id, start_at, end_at in (await session.execute(stmt)).all():
+        result.setdefault(doctor_id, []).append(Interval(start_at, end_at))
+    return result
+
+
+async def offers_overlapping(
+    session: AsyncSession,
+    doctor_ids: Sequence[int],
+    start: datetime,
+    end: datetime,
+    *,
+    now: datetime,
+    holder_id: int | None = None,
+) -> dict[int, list[Interval]]:
+    """Lời mời đang giữ khung (OFFERED, chưa quá hạn) chồng khoảng [start, end): bận với mọi người
+    trừ người được mời `holder_id` (BR-12). Hạn so với `now` ở đây chứ không chờ tác vụ nền."""
+    if not doctor_ids:
+        return {}
+    stmt = select(SlotOffer.doctor_id, SlotOffer.start_at, SlotOffer.end_at).where(
+        SlotOffer.doctor_id.in_(doctor_ids),
+        SlotOffer.status == OfferStatus.OFFERED,
+        SlotOffer.expires_at > now,
+        SlotOffer.start_at < end,
+        SlotOffer.end_at > start,
+    )
+    if holder_id is not None:
+        stmt = stmt.where(SlotOffer.patient_id != holder_id)
     result: dict[int, list[Interval]] = {}
     for doctor_id, start_at, end_at in (await session.execute(stmt)).all():
         result.setdefault(doctor_id, []).append(Interval(start_at, end_at))

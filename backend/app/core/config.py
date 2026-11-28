@@ -14,11 +14,23 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 SECRETS_DIR = Path("/run/secrets")
 DEV_JWT_KEY = "dev:dev-only-insecure-signing-key-change-me"
+# Trọng số mặc định của điểm nguy cơ vắng mặt (System Design mục 5.10), ước bằng
+# `python -m app.cli fit-no-show` trên dữ liệu seed ngày 27/10/2026 (201 lịch đã biết kết quả, AUC
+# 0,99 trên phần để riêng). Dữ liệu giả lập nên chỉ minh họa phương pháp; dữ liệu thật thì ước lại
+# rồi ghi vào cấu hình NO_SHOW_WEIGHTS.
+DEFAULT_NO_SHOW_WEIGHTS = {
+    "intercept": -4.78,
+    "prior_rate": 2.69,
+    "lead_days": 0.38,
+    "unconfirmed": 2.86,
+    "first_visit": -0.02,
+    "edge_slot": -0.4,
+}
 
 
 class Environment(StrEnum):
@@ -68,6 +80,17 @@ class Settings(BaseSettings):
     reminder_hours_before: int = 24
     chat_retention_days: int = 365
 
+    # --- Phần mở rộng P3 (System Design mục 5.8–5.10) ---
+    # Ký mã check-in và liên kết trong email (TD-36). Thiếu thì suy ra từ khóa JWT hiện tại, nên
+    # deploy không hỏng khi chưa khai secret; xoay khóa thì liên kết đã gửi hết hiệu lực.
+    link_signing_key: SecretStr | None = None
+    waitlist_max_active: int = 3  # BR-12
+    waitlist_max_range_days: int = 14  # FR-WL-01
+    waitlist_hold_min: int = 15  # BR-12: thời gian giữ khung cho người được mời
+    no_show_weights: dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_NO_SHOW_WEIGHTS))
+    no_show_thresholds: tuple[float, float] = (0.15, 0.35)  # Vừa từ 0,15; Cao từ 0,35
+    events_max_streams: int = 3  # luồng SSE /events mỗi người dùng trên một tiến trình
+
     # --- LLM (TD-21, docs mục 6.8) ---
     llm_provider: LlmProvider = LlmProvider.DEEPSEEK
     llm_model: str = "deepseek-flash"  # DeepSeek-V4.1-Flash
@@ -100,6 +123,7 @@ class Settings(BaseSettings):
         "database_migrator_url",
         "llm_fallback_model",
         "llm_api_key",
+        "link_signing_key",
         "smtp_user",
         "smtp_password",
         "mail_from",
@@ -172,6 +196,9 @@ class Settings(BaseSettings):
         ]
         if self.jwt_keys.get_secret_value() == DEV_JWT_KEY:
             problems.append("jwt_keys đang là khóa dev")
+        link_key = self.link_signing_key
+        if link_key is not None and len(link_key.get_secret_value().encode()) < 24:
+            problems.append("link_signing_key phải dài ít nhất 24 ký tự")
         if "localhost" in self.database_url.get_secret_value():
             problems.append("database_url trỏ tới localhost")
         if not self.public_base_url.startswith("https://"):

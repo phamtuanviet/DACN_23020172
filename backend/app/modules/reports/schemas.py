@@ -64,6 +64,24 @@ class ChannelSplit(BaseModel):
     agent: int
 
 
+class ExtensionStats(BaseModel):
+    """Ba ô số liệu của phần mở rộng P3 (FR-WL-03, FR-ATT-04)."""
+
+    waitlist_filled: int = Field(
+        description="Khung được đặt lại nhờ lời mời của danh sách chờ (lời mời được nhận trong "
+        "khoảng)"
+    )
+    attendance_confirmed_rate: float | None = Field(
+        description="Lịch đã xác nhận tham dự / lịch không bị hủy có giờ khám trong khoảng; rỗng "
+        "khi không có lịch nào"
+    )
+    tomorrow_booked: int = Field(description="Số lịch Đã đặt ngày mai")
+    tomorrow_expected_no_show: float = Field(
+        description="Dự kiến số lịch vắng mặt ngày mai: tổng xác suất vắng mặt của các lịch đó"
+    )
+    tomorrow_high_risk: int = Field(description="Số lịch ngày mai có nhãn nguy cơ Cao")
+
+
 class StatsOut(BaseModel):
     """Số liệu dashboard (FR-RPT-01, AC-18). Ngày theo giờ Việt Nam; lịch tính theo ngày khám."""
 
@@ -77,3 +95,4 @@ class StatsOut(BaseModel):
         description="Bác sĩ đang hoạt động và bác sĩ có lịch trong khoảng; nhiều lịch nhất trước"
     )
     channels: ChannelSplit
+    extension: ExtensionStats
