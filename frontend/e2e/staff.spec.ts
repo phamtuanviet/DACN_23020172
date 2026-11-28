@@ -1,7 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 // Sprint 5: khu vực quản trị (AC-07, AC-08; FR-ADM-01..04) và bác sĩ (AC-09, AC-17) trên giao diện
-// thật; Sprint 6: dashboard (AC-18) và bệnh nhân đánh giá lịch vừa khám (AC-19). Dùng tài khoản quản
+// thật; Sprint 6: dashboard (AC-18) và bệnh nhân đánh giá lịch vừa khám (AC-19); P3: xác nhận tham
+// dự, mã check-in, màn hình chờ đổi trong 2 giây khi bác sĩ bấm Đã đến (NFR-16). Dùng tài khoản quản
 // trị, bác sĩ của seed: mật khẩu demo chỉ có ở development, staging thì truyền E2E_DEMO_PASSWORD.
 // Chỉ chạy project máy tính vì đăng nhập giới hạn 10 lần/phút/IP; bố cục 360 px kiểm bằng
 // setViewportSize ngay trong test. Bệnh nhân được tạo qua API bằng `request` (ngữ cảnh riêng), để
@@ -253,15 +254,45 @@ test("bác sĩ xem lịch ngày, tuần; đánh dấu đã đến, ghi chú, đ�
   const patient = await patientFor(request);
   const appointmentId = await book(request, patient, serviceId, minh.id, slots.at(-1)!.start_at);
 
+  // P3 (FR-ATT-02, FR-CHK-01): bệnh nhân xác nhận sẽ đến; có mã check-in của ngày khám
+  const confirmed = await request.post(`/api/v1/appointments/${appointmentId}/attendance`, {
+    headers: patient.headers,
+  });
+  expect(confirmed.ok()).toBe(true);
+  const checkin = await request.get(`/api/v1/appointments/${appointmentId}/checkin-code`, {
+    headers: patient.headers,
+  });
+  expect(await checkin.json()).toMatchObject({ valid_on: today });
+  const detail = await request.get(`/api/v1/appointments/${appointmentId}`, {
+    headers: patient.headers,
+  });
+  const suffix = ((await detail.json()) as { code: string }).code.slice(-4);
+
   // AC-09: bác sĩ chỉ thấy lịch của mình, theo ngày (mặc định hôm nay)
   await login(page, "minh.tran@demo.local", "/doctor/schedule");
   const row = page.getByRole("listitem").filter({ hasText: patient.name });
   await expect(row).toBeVisible();
   await expect(page.getByText("Ca làm hôm nay")).toBeVisible();
+  await expect(row.getByText("Đã xác nhận sẽ đến")).toBeVisible(); // FR-ATT-04
+
+  // NFR-16, FR-CHK-03: màn hình chờ mở sẵn ở tab khác đổi trong 2 giây, không tải lại trang
+  const board = await page.context().newPage();
+  const live = board.waitForResponse((response) =>
+    response.url().includes("/api/v1/queue/display/events"),
+  );
+  await board.goto("/display");
+  await live;
+  await expect(board.getByText(suffix, { exact: true })).toHaveCount(0);
 
   // AC-17: đã đến → ghi chú → đã khám
   await row.getByRole("button", { name: "Đã đến" }).click();
   await expect(row.getByText("Đang khám")).toBeVisible();
+  await expect(board.getByText(suffix, { exact: true })).toBeVisible({ timeout: 2_000 });
+  await board.close();
+  const queue = await request.get(`/api/v1/appointments/${appointmentId}/queue`, {
+    headers: patient.headers,
+  });
+  expect(((await queue.json()) as { position: number | null }).position).not.toBeNull();
   await row.getByRole("link", { name: "Ghi chú" }).click();
   await expect(page).toHaveURL(new RegExp(`/doctor/appointments/${appointmentId}$`));
   const note = "Viêm da tiếp xúc nhẹ. Bôi thuốc theo đơn 7 ngày.";
