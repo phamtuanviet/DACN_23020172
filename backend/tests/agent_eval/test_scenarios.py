@@ -7,7 +7,7 @@ Mỗi lượt còn ghi thời gian token đầu, thời gian cả lượt, số 
 """
 
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +21,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import LlmProvider, get_settings
 from app.core.timeutil import to_local
-from app.db.enums import AppointmentStatus, Channel, ProposalStatus, UserRole
+from app.db.enums import (
+    AppointmentStatus,
+    Channel,
+    DayPart,
+    ProposalStatus,
+    UserRole,
+    WaitlistStatus,
+)
 from app.db.models.agent import AgentProposal, ToolCallLog
 from app.db.models.appointments import Appointment
+from app.db.models.waitlist import WaitlistEntry
 from app.modules.agent import service as agent_service
 from app.modules.agent.llm import build_chat_model
 from app.modules.appointments.codes import new_appointment_code
@@ -205,6 +213,27 @@ async def _seed_appointments(
             ids[item["key"]] = appointment.id
 
 
+async def _seed_waitlist(
+    db: AsyncSession, items: list[dict[str, Any]], ids: dict[str, int], now: datetime
+) -> None:
+    """Lượt chờ có sẵn (P3): ghi thẳng, không qua kiểm tra "điều kiện đã kín"."""
+    async with db.begin():
+        for item in items:
+            db.add(
+                WaitlistEntry(
+                    patient_id=ids[item["patient"]],
+                    service_id=ids[item["service"]],
+                    doctor_id=ids[item["doctor"]] if item.get("doctor") else None,
+                    date_from=date.fromisoformat(item["date_from"]),
+                    date_to=date.fromisoformat(item["date_to"]),
+                    part_of_day=DayPart(item.get("part_of_day", "ANY")),
+                    status=WaitlistStatus.ACTIVE,
+                    channel=Channel.WEB,
+                    created_at=now,
+                )
+            )
+
+
 @pytest.fixture
 def eval_settings() -> Any:
     """Mô hình theo biến môi trường. LLM_PROVIDER=fake chỉ để kiểm tra bộ chạy (không tốn phí),
@@ -240,6 +269,7 @@ async def test_scenario(
     clock.at = datetime.fromisoformat(scenario.get("now", DEFAULT_NOW))
     ids = await build_eval_clinic(db)
     await _seed_appointments(db, scenario.get("appointments", []), ids)
+    await _seed_waitlist(db, scenario.get("waitlist", []), ids, clock.at)
     use_agent(app, build_chat_model(eval_settings), eval_settings)
     patient = ids[scenario.get("patient", "lan")]
     headers = bearer(patient, UserRole.PATIENT, issued_at=clock.at)
@@ -256,10 +286,14 @@ async def test_scenario(
                 )
                 if response.status_code != 200:
                     raise ScenarioFailed(f"lượt {index}: xác nhận lỗi {response.text}")
-                appointment = response.json()["appointment"]
+                appointment = response.json()["appointment"] or {}
                 for key, value in (turn.get("expect_appointment") or {}).items():
                     if not _same(value, appointment.get(key)):
                         raise ScenarioFailed(f"lịch sau xác nhận: {key}={appointment.get(key)}")
+                waitlist = response.json().get("waitlist") or {}
+                for key, value in (turn.get("expect_waitlist") or {}).items():
+                    if not _same(value, waitlist.get(key)):
+                        raise ScenarioFailed(f"lượt chờ sau xác nhận: {key}={waitlist.get(key)}")
                 continue
             before = await _appointments(db)
             response = await app_client.post(

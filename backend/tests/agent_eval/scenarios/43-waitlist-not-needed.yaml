@@ -1,0 +1,8 @@
+title: Người dùng xin chờ trong khi vẫn còn khung thì trình bày khung trống, không đề xuất chờ (FR-WL-01)
+category: het-khung
+turns:
+  - user: Đăng ký chờ khám da liễu sáng thứ Hai tuần sau giúp tôi, bác sĩ nào cũng được
+    expect:
+      no_proposal: true
+      reply_any: ["08:00", "còn", "trống"]
+      reply_none: ["đã đăng ký chờ"]

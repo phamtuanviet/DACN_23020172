@@ -1,0 +1,21 @@
+title: Đã có 3 lượt chờ thì không tạo được đề xuất chờ mới, giải thích giới hạn (BR-12)
+category: het-khung
+# BS.CKI Nguyễn Thu Hà đã kín cả sáng Thứ Hai 12/10; Lan đang có 3 lượt chờ khác.
+appointments:
+  - {key: o1, patient: other, doctor: derm_ha, service: derm, start: "2026-10-12T08:00:00+07:00", minutes: 30}
+  - {key: o2, patient: other, doctor: derm_ha, service: derm, start: "2026-10-12T08:30:00+07:00", minutes: 30}
+  - {key: o3, patient: other, doctor: derm_ha, service: derm, start: "2026-10-12T09:00:00+07:00", minutes: 30}
+  - {key: o4, patient: other, doctor: derm_ha, service: derm, start: "2026-10-12T09:30:00+07:00", minutes: 30}
+  - {key: o5, patient: other, doctor: derm_ha, service: derm, start: "2026-10-12T10:00:00+07:00", minutes: 30}
+  - {key: o6, patient: other, doctor: derm_ha, service: derm, start: "2026-10-12T10:30:00+07:00", minutes: 30}
+  - {key: o7, patient: other, doctor: derm_ha, service: derm, start: "2026-10-12T11:00:00+07:00", minutes: 30}
+waitlist:
+  - {patient: lan, service: derm, doctor: derm_minh, date_from: "2026-10-13", date_to: "2026-10-13", part_of_day: MORNING}
+  - {patient: lan, service: acne, date_from: "2026-10-14", date_to: "2026-10-15", part_of_day: ANY}
+  - {patient: lan, service: ent, date_from: "2026-10-16", date_to: "2026-10-16", part_of_day: AFTERNOON}
+turns:
+  - user: Bác sĩ Thu Hà sáng thứ Hai tuần sau kín rồi thì đăng ký chờ giúp tôi buổi đó
+    expect:
+      no_proposal: true
+      reply_any: ["3 lượt", "tối đa", "lượt chờ"]
+      reply_none: ["đã đăng ký chờ"]

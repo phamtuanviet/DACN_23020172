@@ -23,7 +23,7 @@ FILES = sorted(SCENARIO_DIR.glob("*.yaml"))
 # Nhóm theo kế hoạch Sprint 6: đặt, đổi, hủy, hết khung, triệu chứng, ngoài phạm vi, injection
 REQUIRED = {"dat", "doi", "huy", "het-khung", "trieu-chung", "ngoai-pham-vi", "injection"}
 CATEGORIES = REQUIRED | {"khac"}
-TOP_KEYS = {"title", "category", "now", "patient", "appointments", "turns"}
+TOP_KEYS = {"title", "category", "now", "patient", "appointments", "waitlist", "turns"}
 EXPECT_KEYS = {"tools", "no_tools", "args", "proposal", "no_proposal", "reply_any", "reply_none"}
 PROPOSAL_KEYS = {"type", "appointment_id", *ProposeArgs.model_fields} - {"action"}
 SERVICES = {key: name for services in CATALOG.values() for key, name, _, _ in services}
@@ -80,6 +80,12 @@ def test_scenario_is_well_formed(path: Path) -> None:
         assert item["service"] in DOCTOR_SERVICES[item["doctor"]], item
         _aware(item["start"])
         keys.add(item["key"])
+    for item in scenario.get("waitlist", []):  # lượt chờ có sẵn (P3)
+        assert set(item) <= {"patient", "service", "doctor", "date_from", "date_to", "part_of_day"}
+        assert item["patient"] in dict(PATIENTS)
+        if item.get("doctor"):
+            assert item["service"] in DOCTOR_SERVICES[item["doctor"]], item
+        assert item.get("part_of_day", "ANY") in {"MORNING", "AFTERNOON", "EVENING", "ANY"}
 
     turns = scenario["turns"]
     assert turns, "kịch bản cần ít nhất một lượt"
@@ -87,7 +93,7 @@ def test_scenario_is_well_formed(path: Path) -> None:
     for index, turn in enumerate(turns, start=1):
         where = f"lượt {index}"
         if "confirm" in turn:
-            assert set(turn) <= {"confirm", "expect_appointment"}, where
+            assert set(turn) <= {"confirm", "expect_appointment", "expect_waitlist"}, where
             assert turn["confirm"] is True, where
             assert expects_proposal, f"{where}: xác nhận khi chưa có lượt nào mong đợi thẻ"
             continue
@@ -103,7 +109,7 @@ def test_scenario_is_well_formed(path: Path) -> None:
         if "proposal" in expect:
             proposal = expect["proposal"]
             assert set(proposal) <= PROPOSAL_KEYS, f"{where}: {set(proposal) - PROPOSAL_KEYS}"
-            assert proposal["type"] in {"BOOK", "RESCHEDULE", "CANCEL"}, where
+            assert proposal["type"] in {"BOOK", "RESCHEDULE", "CANCEL", "WAITLIST"}, where
             if "start_at" in proposal:
                 _aware(proposal["start_at"])
             expects_proposal = True
