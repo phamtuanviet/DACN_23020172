@@ -64,6 +64,7 @@ System Design mục 9.2 dự kiến dùng shadcn/ui; Sprint 1 tự viết các t
 - Nội dung rộng tối đa 1200 px, lề 16 px trên điện thoại, 24 px trên máy tính.
 - Đăng nhập, đăng ký: ảnh bên trái chỉ hiện từ 1024 px; nhỏ hơn thì chỉ còn biểu mẫu.
 - Mọi màn đã kiểm tra ở 1280 px và 390 px; e2e chạy thêm ở 360 px.
+- Phần mở rộng P3 (làm ngày 27/10/2026, đã kiểm ở 1280 px và 360 px): màn hình chờ `/display` không có đầu trang, thanh tab hay khung chat, dành cho TV đặt ngang từ 1280 px: nền tối màu chữ chính, mã lịch rút gọn cỡ chữ từ 48 px (đang khám 60–72 px) để đọc được từ xa, tương phản cao, không nhấp nháy; đồng hồ đổi mỗi 15 giây. Trang xác nhận tham dự `/attendance` chỉ có logo ở đầu trang, một cột rộng tối đa 560 px, nút cao 52 px. Trang Tiếp đón dùng StaffShell: khung camera bên trái, tóm tắt lịch bên phải, xếp dọc trên điện thoại; ô gõ mã luôn có con trỏ để dùng máy quét cầm tay. Nhãn nguy cơ Thấp, Vừa, Cao luôn có chữ (xanh, vàng, đỏ nhạt), lý do hiện khi rê chuột hoặc focus vào nhãn trong bảng, in sẵn dưới nhãn trên thẻ điện thoại, không chỉ dựa vào màu; cột Xác nhận và nhãn nguy cơ chung một cột để bảng vẫn vừa 1280 px. Lịch tháng: ngày hết khung có viền nét đứt và bấm được để đăng ký chờ, chú giải tách "Hết khung, đăng ký chờ được" và "Nghỉ". Thẻ lời mời giữ chỗ dùng nền màu chính nhạt, viền màu chính, đếm ngược theo giây.
 
 ## 6. Nội dung và chữ trên giao diện
 

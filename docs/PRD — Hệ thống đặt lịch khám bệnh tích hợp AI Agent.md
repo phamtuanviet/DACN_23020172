@@ -1,6 +1,6 @@
 # PRD — Hệ thống đặt lịch khám bệnh tích hợp AI Agent
 
-Oct 10, 2026 · @Viet · Phiên bản 0.1 (bản nháp)
+Oct 10, 2026 · @Viet · Phiên bản 0.2 (26/10/2026: thêm mức P3 với ba tính năng mở rộng)
 
 ## 1. Tổng quan và vấn đề
 
@@ -28,6 +28,7 @@ Mục tiêu chính: bệnh nhân hoàn thành đặt lịch không cần nhân v
 | Agent an toàn | Số lần Agent ghi dữ liệu khi chưa có xác nhận | 0 |
 | Hiệu quả của Agent | Thời gian và số thao tác so với web, với tác vụ nhiều ràng buộc | Agent ít thao tác hơn |
 | Hiệu năng | Thời gian phản hồi API tìm lịch trống (p95, dữ liệu mẫu) | < 500 ms |
+| Ít khung bỏ trống (P3) | Số khung bị hủy được đặt lại nhờ danh sách chờ; tỷ lệ lịch được xác nhận trước ngày khám | Theo dõi trên dashboard; chưa đặt ngưỡng vì dữ liệu là giả lập |
 
 Các ngưỡng trên là đề xuất ban đầu, sẽ chốt lại sau khi có bộ dữ liệu và kịch bản đánh giá ở tuần 7.
 
@@ -42,11 +43,13 @@ Hệ thống có 3 vai trò đăng nhập; AI Agent không phải người dùng
 | Bác sĩ | BS. Minh, khoa Nội, khám theo ca | Xem lịch khám trong ngày, cập nhật trạng thái và ghi chú ngắn | Lịch thay đổi không được báo kịp |
 | Quản trị viên | Chị Hà, điều phối của phòng khám | Thiết lập khoa, bác sĩ, dịch vụ, ca làm, ngày nghỉ; theo dõi số liệu | Xếp lịch thủ công, dễ trùng |
 
-Trong MVP, quản trị viên kiêm vai trò lễ tân (xử lý các trường hợp Agent chuyển sang nhân viên).
+Trong MVP, quản trị viên kiêm vai trò lễ tân (xử lý các trường hợp Agent chuyển sang nhân viên); ở phần mở rộng P3, lễ tân cũng dùng tài khoản quản trị để check-in bệnh nhân tại quầy.
 
 ## 4. Phạm vi MVP
 
 MVP gồm toàn bộ luồng đặt lịch trên web, Scheduling Engine và Agent đặt/đổi/hủy sau xác nhận; 4 tính năng phụ được giữ nhưng xếp ưu tiên để có thể cắt bớt nếu chậm tiến độ.
+
+Ngày 26/10/2026, khi P0–P2 đã xong sớm khoảng 4 tuần, phạm vi thêm mức P3 gồm ba tính năng mở rộng. Chúng nhắm vào hai việc một phòng khám thật cần: lấp lại khung giờ bị bỏ trống do hủy hoặc vắng mặt, và rút ngắn thời gian chờ tại phòng khám.
 
 **Mức ưu tiên**
 
@@ -55,6 +58,7 @@ MVP gồm toàn bộ luồng đặt lịch trên web, Scheduling Engine và Agen
 | P0 — Bắt buộc | Thiếu thì đồ án không đạt | Đăng ký/đăng nhập, phân quyền; quản lý khoa, bác sĩ, dịch vụ, ca làm, ngày nghỉ; tìm lịch trống; đặt/đổi/hủy lịch trên web; lịch sử khám của bệnh nhân; lịch khám của bác sĩ; chống trùng lịch; AI Agent tìm lịch, gợi ý thay thế, đặt/đổi/hủy sau xác nhận |
 | P1 — Nên có | Làm trong tuần 4–6 nếu đúng tiến độ | Email xác nhận và nhắc lịch trước giờ khám; bác sĩ cập nhật trạng thái và ghi chú ngắn sau khám |
 | P2 — Có thì tốt | Làm ở tuần 7 nếu còn thời gian, cắt đầu tiên khi trễ | Dashboard thống kê cho quản trị; bệnh nhân đánh giá bác sĩ sau khám |
+| P3 — Mở rộng | Thêm ngày 26/10; phải xong trước ngày chốt chức năng 22/11, khi trễ thì cắt trước cả P2 | Danh sách chờ khi hết khung; xác nhận tham dự và cảnh báo nguy cơ vắng mặt; check-in bằng mã QR và hàng đợi trực tiếp tại phòng khám |
 
 **Ngoài phạm vi phiên bản này**
 
@@ -64,6 +68,7 @@ MVP gồm toàn bộ luồng đặt lịch trên web, Scheduling Engine và Agen
 - Nhiều phòng khám hoặc nhiều chi nhánh.
 - Voicebot, ứng dụng di động native, thông báo SMS/Zalo.
 - Dự đoán thời lượng khám bằng machine learning.
+- Xếp chồng lịch (overbooking), đặt cọc hay hạn chế đặt lịch dựa trên nguy cơ vắng mặt; nhãn nguy cơ ở P3 chỉ để quản trị ưu tiên gọi điện.
 - Dữ liệu bệnh nhân thật: toàn bộ dữ liệu là dữ liệu giả lập.
 
 ## 5. Chức năng chính và user stories
@@ -90,6 +95,9 @@ Mỗi user story có mã để tham chiếu từ tiêu chí nghiệm thu và tes
 | US-16 | Bác sĩ | Tôi cập nhật trạng thái (đã đến, đã khám, vắng mặt) và ghi chú ngắn sau khám | P1 |
 | US-17 | Quản trị | Tôi xem dashboard: số lịch theo ngày, tỷ lệ hủy, tải của từng bác sĩ | P2 |
 | US-18 | Bệnh nhân | Tôi đánh giá bác sĩ (1–5 sao, nhận xét) sau khi lịch ở trạng thái đã khám | P2 |
+| US-19 | Bệnh nhân | Khi buổi tôi muốn đã kín, tôi đăng ký chờ và được mời đặt ngay khi có người hủy hoặc đổi lịch | P3 |
+| US-20 | Quản trị (lễ tân) | Tôi quét mã QR của bệnh nhân để ghi nhận đã đến; lịch của bác sĩ và màn hình chờ ở sảnh cập nhật ngay, bệnh nhân biết mình còn chờ bao lâu | P3 |
+| US-21 | Bệnh nhân, quản trị | Bệnh nhân xác nhận sẽ đến hoặc hủy ngay từ email nhắc; quản trị thấy lịch nào chưa xác nhận và có nguy cơ vắng mặt cao để gọi trước | P3 |
 
 ## 6. AI Agent
 
@@ -103,7 +111,7 @@ Agent là một khung chat trên website dành cho bệnh nhân đã đăng nh�
 | `search_doctors` | Tìm bác sĩ theo chuyên khoa, dịch vụ, tên | Đọc |
 | `find_available_slots` | Tìm khung giờ trống theo dịch vụ, bác sĩ (tùy chọn), khoảng ngày, buổi trong ngày | Đọc |
 | `get_my_appointments` | Liệt kê lịch hẹn của chính bệnh nhân đang đăng nhập | Đọc |
-| `propose_booking` | Tạo đề xuất đặt/đổi/hủy lịch, hiển thị thẻ có nút Xác nhận và Hủy | Đề xuất |
+| `propose_booking` | Tạo đề xuất đặt/đổi/hủy lịch, hoặc đăng ký chờ khi hết khung (P3); hiển thị thẻ có nút Xác nhận và Hủy | Đề xuất |
 | `handoff_to_staff` | Chuyển yêu cầu kèm tóm tắt hội thoại sang quản trị viên | Ghi (không đổi lịch) |
 
 **Cơ chế xác nhận**: Agent không có công cụ trực tiếp tạo/đổi/hủy lịch. Nó chỉ tạo một đề xuất có thời hạn; backend thực hiện khi nhận yêu cầu xác nhận từ giao diện của bệnh nhân, rồi kiểm tra lại khung giờ còn trống trước khi ghi. Nhờ vậy, kể cả khi mô hình hiểu sai, dữ liệu không bị ghi nếu người dùng chưa đồng ý.
@@ -114,7 +122,7 @@ Agent là một khung chat trên website dành cho bệnh nhân đã đăng nh�
 - Chỉ nêu khung giờ do công cụ trả về, không tự đưa ra giờ khám.
 - Chỉ thấy và thao tác trên lịch hẹn của tài khoản đang đăng nhập.
 - Giao tiếp bằng tiếng Việt; hiểu mốc thời gian tương đối ("thứ Bảy tuần sau", "chiều mai").
-- Khi công cụ lỗi hoặc không có kết quả, Agent giải thích ngắn và đưa phương án thay thế (ngày gần nhất, bác sĩ khác, chuyển nhân viên).
+- Khi công cụ lỗi hoặc không có kết quả, Agent giải thích ngắn và đưa phương án thay thế (ngày gần nhất, bác sĩ khác, đăng ký chờ ở P3, chuyển nhân viên).
 - Câu hỏi ngoài phạm vi đặt lịch được từ chối lịch sự.
 
 ## 7. Quy tắc nghiệp vụ
@@ -134,6 +142,9 @@ Các quy tắc này áp dụng ở backend cho cả web và Agent; chúng quyế
 | BR-09 | Một bệnh nhân không có hai lịch hẹn trùng giờ với nhau (đề xuất giới hạn tối đa 3 lịch đang chờ). |
 | BR-10 | Khi quản trị thêm ngày nghỉ trùng lịch đã đặt, hệ thống liệt kê các lịch bị ảnh hưởng để quản trị xử lý; không tự xóa. |
 | BR-11 | Trạng thái lịch hẹn: Đã đặt → Đã đến → Đã khám, hoặc Đã đặt → Đã hủy / Vắng mặt. Chỉ lịch Đã khám mới được đánh giá. |
+| BR-12 | Khung giờ trống ra (do hủy, đổi lịch hoặc quản trị gỡ ngày nghỉ) được mời lần lượt cho người đang chờ khớp điều kiện, ai đăng ký trước được mời trước. Trong thời gian giữ (đề xuất 15 phút) chỉ người được mời đặt được khung đó; hết hạn mà chưa đặt thì mời người kế tiếp. Mỗi bệnh nhân tối đa 3 lượt chờ (đề xuất) và một lời mời đang giữ. |
+| BR-13 | Mã check-in và liên kết xác nhận trong email có chữ ký, chỉ dùng cho đúng một lịch hẹn: mã check-in chỉ hợp lệ trong ngày khám; liên kết hết hạn lúc bắt đầu khám và mất hiệu lực khi lịch đổi giờ. Mở liên kết không làm đổi dữ liệu, chỉ bấm nút trên trang mới ghi; hủy qua liên kết vẫn theo mốc của BR-08. |
+| BR-14 | Nhãn nguy cơ vắng mặt (Thấp, Vừa, Cao) chỉ giúp quản trị ưu tiên gọi xác nhận: luôn kèm lý do, chỉ quản trị thấy, không dùng để tự hủy lịch hay hạn chế đặt lịch. |
 
 Các con số đánh dấu "đề xuất" là giá trị cấu hình, có thể đổi mà không sửa code.
 
@@ -145,6 +156,7 @@ Các con số đánh dấu "đề xuất" là giá trị cấu hình, có thể 
 | Toàn vẹn dữ liệu | Đặt/đổi/hủy chạy trong transaction; ràng buộc chống chồng lịch ở PostgreSQL. |
 | Hiệu năng | API tìm lịch trống p95 < 500 ms với dữ liệu mẫu (khoảng 20 bác sĩ, 30 ngày lịch); Agent trả lời trong khoảng 10 giây mỗi lượt. |
 | Khả dụng | Giao diện chạy tốt trên trình duyệt desktop và điện thoại (responsive), tiếng Việt. |
+| Thời gian thực (P3) | Sau khi check-in, lịch của bác sĩ, màn hình chờ và thứ tự chờ của bệnh nhân cập nhật trong 2 giây mà không phải tải lại trang. |
 | Quan sát | Ghi log mỗi lần Agent gọi công cụ (đầu vào, kết quả, thời gian) để phục vụ đánh giá và gỡ lỗi. |
 | Kiểm thử | Unit test cho Scheduling Engine và quy tắc nghiệp vụ; test đặt lịch đồng thời; E2E cho luồng đặt lịch chính; bộ kịch bản đánh giá Agent. |
 | Triển khai | Chạy toàn bộ bằng một lệnh Docker Compose; có bản demo truy cập được khi bảo vệ. |
@@ -153,7 +165,7 @@ Các con số đánh dấu "đề xuất" là giá trị cấu hình, có thể 
 
 ## 9. Tiêu chí nghiệm thu
 
-Đồ án được coi là hoàn thành khi toàn bộ tiêu chí P0 đạt; P1, P2 tính là điểm cộng. Mỗi tiêu chí sẽ có ít nhất một test tương ứng.
+Đồ án được coi là hoàn thành khi toàn bộ tiêu chí P0 đạt; P1, P2, P3 tính là điểm cộng. Mỗi tiêu chí sẽ có ít nhất một test tương ứng.
 
 **Đặt lịch trên web (P0)**
 
@@ -190,6 +202,15 @@ Các con số đánh dấu "đề xuất" là giá trị cấu hình, có thể 
 
 - [ ] AC-20: `docker compose up` dựng được toàn bộ hệ thống kèm dữ liệu mẫu; README hướng dẫn chạy; có báo cáo đánh giá so sánh web và Agent (tỷ lệ hoàn thành, thời gian, số thao tác, lỗi).
 
+**Mở rộng (P3)**
+
+- [ ] AC-21: Một lịch bị hủy thì người chờ đầu tiên khớp điều kiện nhận lời mời (trong ứng dụng và qua email) trong 60 giây; trong 15 phút giữ, người khác không đặt được khung đó; hết hạn mà chưa đặt thì người kế tiếp được mời (US-19, BR-12).
+- [ ] AC-22: Agent chỉ tạo đề xuất đăng ký chờ; bệnh nhân chưa bấm Xác nhận thì danh sách chờ không đổi (BR-06).
+- [ ] AC-23: Quét mã QR hợp lệ trong ngày khám và bấm xác nhận thì lịch chuyển Đã đến, lịch của bác sĩ cập nhật trong 2 giây mà không tải lại trang; mã của ngày khác hoặc bị sửa bị từ chối (US-20, BR-13).
+- [ ] AC-24: Màn hình chờ và đường dẫn công khai của nó không chứa họ tên, số điện thoại hay lý do khám của bệnh nhân.
+- [ ] AC-25: Bấm "Tôi sẽ đến" hoặc "Không đến được" từ email thì lịch đổi đúng một lần, bấm lại không ghi thêm; mở liên kết mà không bấm thì không có gì thay đổi; liên kết hết hạn, của lịch đã đổi giờ hoặc bị sửa bị từ chối (US-21, BR-13).
+- [ ] AC-26: Mỗi nhãn nguy cơ vắng mặt hiện đủ lý do tính ra nó; bệnh nhân và bác sĩ không thấy nhãn, kể cả khi gọi API trực tiếp (BR-14).
+
 ## 10. Giả định, rủi ro và câu hỏi mở
 
 **Giả định**
@@ -197,6 +218,8 @@ Các con số đánh dấu "đề xuất" là giá trị cấu hình, có thể 
 - Một phòng khám, một múi giờ (Asia/Ho\_Chi\_Minh), giao diện và Agent bằng tiếng Việt.
 - Mỗi lịch hẹn gắn với một bác sĩ và một dịch vụ; không có phòng khám/thiết bị là tài nguyên riêng.
 - Bệnh nhân tự đặt cho chính mình; chưa hỗ trợ đặt hộ người thân.
+- Lễ tân dùng tài khoản quản trị để check-in (P3), chưa có vai trò Lễ tân riêng; quầy tiếp đón có máy tính hoặc điện thoại có camera, sảnh chờ có một màn hình mở được trình duyệt.
+- Trọng số của điểm nguy cơ vắng mặt (P3) được ước từ dữ liệu giả lập nên chỉ minh họa phương pháp; báo cáo đồ án nói rõ điều này.
 - Stack theo kế hoạch: React + TypeScript, FastAPI, PostgreSQL, LangGraph hoặc OpenAI Agents SDK, Docker Compose.
 
 **Rủi ro**
@@ -208,3 +231,7 @@ Các con số đánh dấu "đề xuất" là giá trị cấu hình, có thể 
 | Lỗi đặt trùng khi đồng thời | Vi phạm BR-01 | Ràng buộc ở database + test đồng thời từ tuần 3 |
 | Chi phí hoặc giới hạn API của LLM | Không demo được | Giới hạn lượt chat, chọn mô hình rẻ cho phát triển, cache kịch bản test |
 | Giảng viên yêu cầu đổi phạm vi | Phải sửa thiết kế | Gửi PRD xin ý kiến trong tuần 1 trước khi viết code |
+| Phần mở rộng P3 làm trễ phần đo đánh giá và bảo vệ | Không kịp đo Agent, so sánh web và Agent | Chốt chức năng ngày 22/11; khi trễ cắt P3 trước, theo thứ tự trong kế hoạch sprint |
+| Giữ khung cho người chờ làm hỏng luồng đặt lịch | Đặt trùng, hoặc khung bị khóa mãi | Lời mời tự hết hạn sau 15 phút kể cả khi tác vụ nền dừng; tạo lời mời và đặt lịch không chạy chồng nhau trên cùng bác sĩ; test đặt đồng thời |
+| Nhãn nguy cơ bị hiểu là xếp hạng bệnh nhân | Đối xử không công bằng với bệnh nhân | Chỉ quản trị thấy, luôn kèm lý do, không tự động xử lý (BR-14) |
+| Màn hình chờ nơi công cộng làm lộ thông tin bệnh nhân | Vi phạm dữ liệu cá nhân | Chỉ hiện 4 ký tự cuối của mã lịch; có test cho AC-24 |
