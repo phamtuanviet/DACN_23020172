@@ -26,6 +26,10 @@
 			health_interval 5s
 			lb_try_duration 10s # replica đang khởi động lại → chuyển sang replica còn lại
 			header_up X-Request-ID {http.request.uuid}
+			# Ghi đè bằng IP thật (CF-Connecting-IP, chỉ tin từ Cloudflare). Mặc định Caddy giữ nguyên
+			# X-Forwarded-For client tự gửi rồi nối thêm, mà Uvicorn đọc phần tử đầu: không ghi đè thì
+			# ai cũng giả được IP và lách giới hạn theo IP (đăng nhập, /attendance, màn hình chờ).
+			header_up X-Forwarded-For {client_ip}
 		}
 	}
 

@@ -14,7 +14,7 @@ x-app: &app
     PUBLIC_BASE_URL: https://${SITE_DOMAIN}
     RELEASE: ${RELEASE}
   labels: { dacn.secrets-hash: "${SECRETS_HASH_APP:-}" }   # secret đổi → tạo lại container (deploy.sh)
-  secrets: [ database_url, jwt_keys, llm_api_key, smtp_user, smtp_password, valkey_url, sentry_dsn ]
+  secrets: [ database_url, jwt_keys, link_signing_key, llm_api_key, smtp_user, smtp_password, valkey_url, sentry_dsn ]
   user: "10001:10001"
   read_only: true
   tmpfs: [ /tmp ]
@@ -123,6 +123,7 @@ secrets:   # file do workflow deploy ghi từ GitHub Environments; chủ sở h�
   database_url:          { file: /etc/dacn/secrets/database_url }
   database_migrator_url: { file: /etc/dacn/secrets/database_migrator_url }
   jwt_keys:              { file: /etc/dacn/secrets/jwt_keys }
+  link_signing_key:      { file: /etc/dacn/secrets/link_signing_key }
   llm_api_key:           { file: /etc/dacn/secrets/llm_api_key }
   smtp_user:             { file: /etc/dacn/secrets/smtp_user }
   smtp_password:         { file: /etc/dacn/secrets/smtp_password }

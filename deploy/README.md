@@ -109,9 +109,19 @@ Mỗi lần deploy một môi trường, workflow kiểm tra đủ secret và va
 
 - `VALKEY_PASSWORD`: Valkey khởi động lại, gián đoạn vài giây và mất dữ liệu tạm trong Valkey.
 - `ORIGIN_CERT`, `ORIGIN_KEY`: Caddy khởi động lại, gián đoạn vài giây.
-- `JWT_KEYS`: chỉ có khóa mới thì mọi người phải đăng nhập lại; muốn giữ phiên, nhập `<kid mới>:<khóa>,<kid cũ>:<khóa cũ>`.
+- `JWT_KEYS`: chỉ có khóa mới thì mọi người phải đăng nhập lại; muốn giữ phiên, nhập `<kid mới>:<khóa>,<kid cũ>:<khóa cũ>`. Khi chưa đặt `LINK_SIGNING_KEY`, đổi khóa đầu danh sách cũng làm hỏng liên kết trong email nhắc và mã QR check-in đã gửi.
+- `LINK_SIGNING_KEY` (P3, tùy chọn): đổi khóa thì liên kết "Tôi sẽ đến", "Không đến được" trong email nhắc và mã QR check-in đã gửi hết hiệu lực; bệnh nhân vẫn xác nhận và lấy mã mới trong Lịch của tôi.
 
 **Rollback:** `make rollback env=production release=<sha>` (SHA xem ở lịch sử workflow hoặc `/etc/dacn/current_release`), luôn bỏ qua migration. Rollback an toàn vì migration luôn tương thích ngược (docs mục 7.3).
+
+Ngoại lệ: rollback từ bản có phần mở rộng P3 (migration 0002, 0003) về bản chưa có P3, sau khi bản P3 đã ghi dữ liệu. Code cũ không đọc được các giá trị enum mới: email lời mời còn chờ gửi làm kẹt hàng đợi email, trang chi tiết lịch có dòng "xác nhận sẽ đến" lỗi 500, khung chat có đề xuất đăng ký chờ lỗi khi tải lại. Trước khi rollback, chạy bằng role `app_migrator` (mất các dòng nhật ký xác nhận tham dự):
+
+```sql
+UPDATE notifications SET status = 'FAILED', last_error = 'rollback'
+ WHERE type = 'WAITLIST_OFFER' AND status = 'PENDING';
+DELETE FROM agent_proposals WHERE type = 'WAITLIST';
+DELETE FROM appointment_history WHERE action = 'CONFIRM_ATTENDANCE';
+```
 
 ## Việc làm một lần sau lần deploy đầu
 
