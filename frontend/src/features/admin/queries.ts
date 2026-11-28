@@ -18,8 +18,10 @@ import type {
   AdminAppointmentPage,
   AppointmentStatus,
   Channel,
+  CheckinLookup,
   DoctorAdmin,
   ServiceAdmin,
+  RiskLevel,
   Shift,
   SpecialtyAdmin,
   Stats,
@@ -40,6 +42,9 @@ export type AppointmentFilters = {
   status?: AppointmentStatus;
   channel?: Channel;
   needsAttention?: boolean;
+  /** P3: false = chỉ lịch chưa xác nhận sẽ đến */
+  confirmed?: boolean;
+  risk?: RiskLevel;
   q?: string;
   page: number;
   pageSize?: number;
@@ -60,6 +65,8 @@ export function useAdminAppointments(filters: AppointmentFilters) {
             status: filters.status,
             channel: filters.channel,
             needs_attention: filters.needsAttention,
+            confirmed: filters.confirmed,
+            risk: filters.risk,
             q: filters.q || undefined,
             page: filters.page,
             page_size: filters.pageSize ?? PAGE_SIZE,
@@ -102,6 +109,17 @@ export function useChangeStatus() {
       return data;
     },
     onSettled: () => refreshAfterChange(client),
+  });
+}
+
+/** Tra mã QR hoặc mã lịch gõ tay ở quầy tiếp đón (UC22 bước 2); chỉ đọc, check-in là bước riêng. */
+export function useCheckinLookup() {
+  return useMutation({
+    mutationFn: async (code: string): Promise<CheckinLookup> => {
+      const { data, error } = await api.POST("/api/v1/admin/check-in/lookup", { body: { code } });
+      if (!data) throw toApiError(error);
+      return data;
+    },
   });
 }
 

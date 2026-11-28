@@ -22,6 +22,7 @@ function appointment(
     patient: { id: id + 100, name: "Nguyễn Thị Lan", age: 32 },
     reason: null,
     has_note: false,
+    attendance_confirmed_at: null,
   };
 }
 

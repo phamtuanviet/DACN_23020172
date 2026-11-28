@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { plainText, shortDoctor } from "./chat-panel";
-import { formatCountdown, msLeft } from "./countdown";
+import { formatCountdown, msLeft } from "@/shared/lib/countdown";
 import {
   chatReducer,
   initialChat,

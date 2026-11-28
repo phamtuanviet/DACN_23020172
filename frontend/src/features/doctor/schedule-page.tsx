@@ -28,7 +28,13 @@ import { TEXT } from "@/shared/texts";
 import { Alert } from "@/shared/ui/alert";
 import { StatusBadge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
-import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, RefreshIcon } from "@/shared/ui/icons";
+import {
+  CalendarIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  RefreshIcon,
+} from "@/shared/ui/icons";
 import { toast } from "@/shared/ui/toast";
 
 import { givenName, summarize, visitActions, weekGrid } from "./plan";
@@ -348,6 +354,13 @@ function VisitRow({
           </Link>
           <span className="flex flex-wrap items-center gap-2">
             <VisitBadge status={appointment.status} />
+            {appointment.status === "BOOKED" && appointment.attendance_confirmed_at ? (
+              // P3 (FR-ATT-04): bệnh nhân đã bấm "Tôi sẽ đến"
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-completed">
+                <CheckIcon size={14} />
+                {T.confirmed}
+              </span>
+            ) : null}
             {appointment.status === "ARRIVED" || appointment.status === "COMPLETED" ? (
               <Link
                 href={href}

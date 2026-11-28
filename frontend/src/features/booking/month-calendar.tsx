@@ -1,5 +1,6 @@
 // Chỉ dùng trong client component. Lịch tháng của bước 3 (P-book-3): ngày tô theo trạng thái thật
-// của /availability; ngày nghỉ, hết khung, đã qua hay ngoài 30 ngày (BR-07) không bấm được.
+// của /availability; ngày nghỉ, đã qua hay ngoài 30 ngày (BR-07) không bấm được. Ngày hết khung
+// bấm được để đăng ký chờ (P3, UC21).
 import type { AvailabilityDay } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDayFull, formatMonth, monthGrid } from "@/shared/lib/datetime";
@@ -74,28 +75,34 @@ export function MonthCalendar({
         {grid.days.map((day) => {
           const info = days.get(day);
           const open = info?.status === "OPEN";
+          const full = info?.status === "FULL";
           const isSelected = day === selected;
           const number = Number(day.slice(8));
-          const closed = info?.status === "OFF" ? TEXT.booking.dayOff : TEXT.booking.dayFull;
           return (
             <button
               key={day}
               type="button"
-              disabled={!open}
+              disabled={!open && !full}
               aria-pressed={isSelected}
               aria-label={
                 open
                   ? `${formatDayFull(day)}, ${TEXT.booking.slotCount(info.slots.length)}`
-                  : info
-                    ? `${number}, ${closed}`
-                    : String(number)
+                  : full
+                    ? `${formatDayFull(day)}, ${TEXT.booking.dayFull}`
+                    : info
+                      ? `${number}, ${TEXT.booking.dayOff}`
+                      : String(number)
               }
               onClick={() => onSelect(day)}
               className={cn(
                 "relative flex h-10 items-center justify-center rounded-[10px] text-[15px] tabular-nums transition-colors",
-                isSelected && "bg-primary font-semibold text-white",
+                isSelected && open && "bg-primary font-semibold text-white",
+                isSelected && full && "border-2 border-primary font-semibold text-primary-ink",
                 !isSelected && open && "border border-line font-medium hover:border-primary",
-                !open && "text-muted/60",
+                !isSelected &&
+                  full &&
+                  "border border-dashed border-line-strong text-muted hover:border-primary",
+                !open && !full && "text-muted/60",
                 loading && "animate-pulse",
               )}
             >
@@ -105,7 +112,7 @@ export function MonthCalendar({
                   aria-hidden="true"
                   className={cn(
                     "absolute bottom-1 size-1 rounded-full",
-                    isSelected ? "bg-white" : "bg-primary",
+                    isSelected && open ? "bg-white" : "bg-primary",
                   )}
                 />
               ) : null}
@@ -120,8 +127,12 @@ export function MonthCalendar({
           {TEXT.booking.legendOpen}
         </span>
         <span className="flex items-center gap-1.5">
+          <span className="size-3 rounded-[4px] border border-dashed border-line-strong" />
+          {TEXT.booking.legendFull}
+        </span>
+        <span className="flex items-center gap-1.5">
           <span className="size-3 rounded-[4px] bg-divider" />
-          {TEXT.booking.legendClosed}
+          {TEXT.booking.legendOff}
         </span>
         <span className="flex items-center gap-1.5">
           <span className="size-1.5 rounded-full bg-primary" />

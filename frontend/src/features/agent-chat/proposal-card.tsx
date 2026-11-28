@@ -8,7 +8,7 @@ import { TEXT } from "@/shared/texts";
 import { Button } from "@/shared/ui/button";
 import { CheckIcon, ClockIcon } from "@/shared/ui/icons";
 
-import { formatCountdown, msLeft } from "./countdown";
+import { formatCountdown, msLeft } from "@/shared/lib/countdown";
 import type { ProposalOut } from "./reducer";
 
 const T = TEXT.agent;
@@ -43,6 +43,21 @@ function Details({ proposal }: { proposal: ProposalOut }) {
             .filter(Boolean)
             .join(" · ")}
         </span>
+      </>
+    );
+  }
+  if (proposal.type === "WAITLIST") {
+    return (
+      <>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-muted">{T.service}</dt>
+          <dd>{display.service}</dd>
+          <dt className="text-muted">{T.doctor}</dt>
+          <dd>{display.doctor}</dd>
+          <dt className="text-muted">{T.waitFor}</dt>
+          <dd className="font-semibold">{display.when}</dd>
+        </dl>
+        <span className="text-sm text-muted">{T.waitNote}</span>
       </>
     );
   }

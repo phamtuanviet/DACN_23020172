@@ -1,6 +1,6 @@
 // Chỉ dùng trong client component. Chi tiết lịch hẹn (P-appts, cột phải): giờ, dịch vụ, bác sĩ,
 // lý do, nút đổi/hủy kèm hạn 2 giờ (BR-08), ghi chú bác sĩ (FR-DOC-03), đánh giá buổi khám
-// (FR-RPT-02), lịch sử thay đổi (FR-APT-05).
+// (FR-RPT-02), lịch sử thay đổi (FR-APT-05); xác nhận sẽ đến, mã check-in, thứ tự chờ (P3).
 import Link from "next/link";
 import { useState } from "react";
 
@@ -20,6 +20,8 @@ import { Alert } from "@/shared/ui/alert";
 import { StatusBadge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Stars } from "@/shared/ui/rating";
+
+import { VisitPanel } from "./visit-panel";
 
 const T = TEXT.appointments;
 
@@ -131,6 +133,8 @@ function DetailBody({ detail, onReschedule, onCancel, onReview }: Actions & { de
       ) : upcoming ? (
         <Alert tone="warning">{T.locked(CLINIC.phone)}</Alert>
       ) : null}
+
+      <VisitPanel detail={detail} upcoming={upcoming} />
 
       <div className="flex flex-col gap-1.5 border-t border-divider pt-4">
         <h2 className="font-semibold">{T.doctorNote}</h2>

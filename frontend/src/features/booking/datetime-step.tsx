@@ -1,6 +1,6 @@
 // Chỉ dùng trong client component. Bước 3 (P-book-3, P-book-m): lịch tháng theo khung trống thật,
 // khung giờ theo buổi, lý do khám. Ngày đang xem nằm trên URL (?date=); giờ chỉ ghi lên URL khi bấm
-// Tiếp tục, vì ?start= là dấu hiệu đã sang bước xác nhận.
+// Tiếp tục, vì ?start= là dấu hiệu đã sang bước xác nhận. Ngày hết khung mời đăng ký chờ (UC21).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -23,6 +23,8 @@ import { formatDuration } from "@/shared/lib/format";
 import { TEXT } from "@/shared/texts";
 import { Alert } from "@/shared/ui/alert";
 import { Button, buttonClass } from "@/shared/ui/button";
+import { BellIcon } from "@/shared/ui/icons";
+import { WaitlistDialog } from "@/shared/waitlist/waitlist-dialog";
 
 import { BookingSummary } from "./booking-summary";
 import { MonthCalendar } from "./month-calendar";
@@ -60,6 +62,8 @@ export function DateTimeStep({
       : monthOf(today),
   );
   const [slot, setSlot] = useState<AvailabilitySlot | null>(null);
+  // Ngày bắt đầu chờ khi hộp thoại đăng ký chờ đang mở
+  const [waitFrom, setWaitFrom] = useState<string | null>(null);
   const range = monthRange(month, today, lastDay);
   const doctorId = state.doctor === "any" ? null : (state.doctor ?? null);
   const query = useAvailability(
@@ -69,10 +73,14 @@ export function DateTimeStep({
   const days = new Map<string, AvailabilityDay>(
     (query.data?.days ?? []).map((day) => [day.date, day]),
   );
-  const isOpen = (day?: string) => Boolean(day && days.get(day)?.status === "OPEN");
+  const canPick = (day?: string) => {
+    const status = day ? days.get(day)?.status : undefined;
+    return status === "OPEN" || status === "FULL";
+  };
   const firstOpen = [...days.values()].find((day) => day.status === "OPEN")?.date;
+  const firstFull = [...days.values()].find((day) => day.status === "FULL")?.date;
   const selectedDay =
-    state.date && monthOf(state.date) === month && isOpen(state.date) ? state.date : firstOpen;
+    state.date && monthOf(state.date) === month && canPick(state.date) ? state.date : firstOpen;
   const selected = selectedDay ? days.get(selectedDay) : undefined;
   const nearest = query.data?.nearest_dates ?? [];
 
@@ -143,6 +151,15 @@ export function DateTimeStep({
                 <span className="h-7 w-48 animate-pulse rounded bg-divider" />
                 <span className="h-28 animate-pulse rounded-[10px] bg-divider" />
               </div>
+            ) : selected?.status === "FULL" ? (
+              <div className="flex flex-col items-start gap-3">
+                <h2 className="text-lg font-semibold">{formatDayFull(selected.date)}</h2>
+                <p className="text-muted">{TEXT.waitlist.notifyHint}</p>
+                <Button variant="outline" onClick={() => setWaitFrom(selected.date)}>
+                  <BellIcon size={18} />
+                  {TEXT.waitlist.notify}
+                </Button>
+              </div>
             ) : selected ? (
               <>
                 <h2 className="text-lg font-semibold">{formatDayFull(selected.date)}</h2>
@@ -154,8 +171,15 @@ export function DateTimeStep({
                 />
               </>
             ) : query.isSuccess ? (
-              <div className="flex flex-col gap-2 text-muted">
+              <div className="flex flex-col items-start gap-2 text-muted">
                 <span>{TEXT.booking.noSlotsInMonth}</span>
+                {firstFull ? (
+                  // Cả tháng kín: chỗ cần danh sách chờ nhất, mời đăng ký từ ngày kín đầu tiên
+                  <Button variant="outline" onClick={() => setWaitFrom(firstFull)}>
+                    <BellIcon size={18} />
+                    {TEXT.waitlist.notify}
+                  </Button>
+                ) : null}
                 {nearest.length > 0 ? (
                   <span className="flex flex-wrap items-center gap-2">
                     {TEXT.booking.nearestDays}
@@ -202,6 +226,17 @@ export function DateTimeStep({
           note={TEXT.booking.changeDeadline}
         />
       </div>
+      {waitFrom ? (
+        <WaitlistDialog
+          serviceId={service.id}
+          serviceName={service.name}
+          doctorId={doctorId}
+          doctorName={doctorName}
+          date={waitFrom}
+          lastDay={lastDay}
+          onClose={() => setWaitFrom(null)}
+        />
+      ) : null}
     </div>
   );
 }

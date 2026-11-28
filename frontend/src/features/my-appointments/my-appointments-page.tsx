@@ -1,7 +1,7 @@
 "use client";
 
 // Lịch của tôi (P-appts, P-appts-m; UC08): tab Sắp tới, Lịch sử, lọc theo trạng thái (FR-APT-04);
-// lịch Đã khám có nút đánh giá ở phần chi tiết (UC20).
+// lịch Đã khám có nút đánh giá ở phần chi tiết (UC20); tab Sắp tới có mục Đang chờ chỗ (P3, UC21).
 // Tab, bộ lọc và lịch đang xem nằm trên URL (?tab=&status=&id=) nên Back và tải lại trang giữ
 // nguyên chỗ. Máy tính: danh sách bên trái, chi tiết bên phải; điện thoại: bấm thẻ để xem chi tiết.
 import Link from "next/link";
@@ -23,6 +23,7 @@ import { CalendarPlusIcon, InfoIcon } from "@/shared/ui/icons";
 
 import { AppointmentDetail } from "./appointment-detail";
 import { ReviewDialog } from "./review-dialog";
+import { WaitlistSection } from "./waitlist-section";
 
 const T = TEXT.appointments;
 const ACTIVE_LIMIT = 3; // BR-09
@@ -135,6 +136,13 @@ export function MyAppointmentsPage() {
           aria-labelledby={`tab-${tab}`}
           className={cn("flex min-w-0 flex-col gap-3", explicitId !== undefined && "max-lg:hidden")}
         >
+          {tab === "upcoming" ? (
+            <WaitlistSection
+              onBooked={(appointment) =>
+                router.replace(href({ id: appointment.id }), { scroll: false })
+              }
+            />
+          ) : null}
           {active.isPending ? (
             <ListSkeleton />
           ) : active.isError ? (

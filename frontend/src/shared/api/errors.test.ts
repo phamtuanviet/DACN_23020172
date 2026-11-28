@@ -59,6 +59,16 @@ describe("errorMessage", () => {
   });
 
   it.each([
+    ["WAITLIST_LIMIT", "3 lượt chờ"],
+    ["WAITLIST_NOT_NEEDED", "còn khung trống"],
+    ["OFFER_EXPIRED", "hết hạn"],
+    ["CHECKIN_CODE_INVALID", "không phải của hôm nay"],
+    ["LINK_INVALID", "không còn hiệu lực"],
+  ])("có thông báo tiếng Việt cho lỗi của phần mở rộng P3 %s", (code, text) => {
+    expect(errorMessage({ code, message: "x" })).toContain(text);
+  });
+
+  it.each([
     [
       "SHIFT_OVERLAP",
       "Ca này chồng lên ca 08:00–11:30 đã có (hiệu lực 01/10/2026 – không thời hạn).",

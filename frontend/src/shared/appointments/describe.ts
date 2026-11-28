@@ -50,6 +50,8 @@ export function describeHistory(entry: HistoryEntry): string {
       return T.changes.note(who);
     case "FLAG":
       return next?.needs_attention === false ? T.changes.unflag(who) : T.changes.flag(who);
+    case "CONFIRM_ATTENDANCE":
+      return T.changes.confirmAttendance(who);
   }
 }
 

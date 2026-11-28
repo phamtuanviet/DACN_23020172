@@ -14,7 +14,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: ["/", "/services", "/doctors/"],
-      disallow: ["/me/", "/doctor/", "/admin/"],
+      disallow: ["/me/", "/doctor/", "/admin/", "/attendance", "/display"],
     },
     host: publicBaseUrl,
   };

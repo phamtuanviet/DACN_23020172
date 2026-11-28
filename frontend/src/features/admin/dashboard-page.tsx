@@ -125,6 +125,8 @@ function Overview({ stats, days, today }: { stats: Stats; days: number; today: s
       </div>
       <p className="-mt-1 text-sm text-muted">{D.rateNote}</p>
 
+      <ExtensionTiles stats={stats} days={days} />
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <ChartCard
           title={D.dailyTitle(days)}
@@ -152,6 +154,38 @@ function Overview({ stats, days, today }: { stats: Stats; days: number; today: s
         </ChartCard>
         <QueueCard />
       </div>
+    </>
+  );
+}
+
+/** Phần mở rộng P3 (FR-WL-03, FR-ATT-04): khung lấp lại nhờ danh sách chờ, tỷ lệ xác nhận tham dự
+ *  trong khoảng đang xem, số lịch dự kiến vắng ngày mai từ nhãn nguy cơ. */
+function ExtensionTiles({ stats, days }: { stats: Stats; days: number }) {
+  const ext = stats.extension;
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile
+          label={D.waitlistFilled(days)}
+          value={formatCount(ext.waitlist_filled)}
+          sub={D.waitlistFilledSub}
+        />
+        <StatTile
+          label={D.confirmRate(days)}
+          value={
+            ext.attendance_confirmed_rate === null
+              ? D.noRate
+              : formatPercent(ext.attendance_confirmed_rate)
+          }
+          sub={D.confirmRateSub}
+        />
+        <StatTile
+          label={D.expectedNoShow}
+          value={formatRating(ext.tomorrow_expected_no_show)}
+          sub={D.expectedNoShowSub(ext.tomorrow_booked, ext.tomorrow_high_risk)}
+        />
+      </div>
+      <p className="-mt-1 text-sm text-muted">{D.expectedNoShowNote}</p>
     </>
   );
 }

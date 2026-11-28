@@ -84,6 +84,7 @@ describe("appointmentIcs", () => {
     end_at: "2026-10-17T08:20:00+07:00",
     can_change: true,
     change_until: "2026-10-17T06:00:00+07:00",
+    attendance_confirmed_at: null,
   };
 
   it("giờ đổi sang UTC, dòng kết thúc bằng CRLF, ký tự đặc biệt được thoát", () => {

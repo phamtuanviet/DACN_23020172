@@ -19,6 +19,8 @@ src/
 │   ├── admin/             số việc trong hàng chờ của quản trị (thanh bên và tab Hàng chờ cùng dùng)
 │   ├── agent/             khung chat đang mở hay đóng, nút "Hỏi trợ lý" (mọi trang mở được khung chat)
 │   ├── appointments/      hook lịch hẹn, hộp thoại đổi, hủy lịch dùng chung bệnh nhân và quản trị
+│   ├── events/            một luồng SSE /events cho cả ứng dụng: sự kiện → làm mới query (P3)
+│   ├── waitlist/          hook danh sách chờ, hộp thoại đăng ký chờ (P3)
 │   ├── auth/  availability/  config/  lib/  layout/  ui/
 └── proxy.ts             Content-Security-Policy có nonce
 ```

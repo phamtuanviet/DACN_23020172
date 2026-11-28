@@ -40,7 +40,8 @@ export function ChatWidget() {
     return () => root.removeAttribute("data-chat-open");
   }, [open, patient]);
 
-  if (!patient) return null;
+  // Màn hình chờ ở sảnh (P3) là trang công khai cho TV: không khung chat.
+  if (!patient || pathname === "/display") return null;
   if (open) {
     const firstName = user.full_name.trim().split(/\s+/).at(-1) ?? user.full_name;
     return <ChatPanel chat={chat} firstName={firstName} onClose={closeChat} />;

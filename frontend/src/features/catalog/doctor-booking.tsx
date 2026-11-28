@@ -1,7 +1,8 @@
 "use client";
 
 // Phần tương tác của hồ sơ bác sĩ (G-doctor): chọn dịch vụ (giữ trên URL ?service=) và giờ trống
-// 7 ngày tới, tính theo thời lượng của dịch vụ đang chọn. Khung giờ luôn lấy mới (TD-05).
+// 7 ngày tới, tính theo thời lượng của dịch vụ đang chọn. Khung giờ luôn lấy mới (TD-05). Ngày hết
+// khung dẫn sang bước chọn ngày của luồng đặt lịch để đăng ký chờ (UC21, cần đăng nhập).
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -19,8 +20,8 @@ import {
 } from "@/shared/lib/datetime";
 import { formatDuration, formatPrice } from "@/shared/lib/format";
 import { TEXT } from "@/shared/texts";
-import { Button } from "@/shared/ui/button";
-import { InfoIcon, RefreshIcon } from "@/shared/ui/icons";
+import { Button, buttonClass } from "@/shared/ui/button";
+import { BellIcon, InfoIcon, RefreshIcon } from "@/shared/ui/icons";
 
 const DAYS = 7;
 
@@ -229,7 +230,7 @@ function AvailabilityPanel({ doctor, service }: { doctor: DoctorDetail; service:
                 })
               }
               nearest={query.data.nearest_dates}
-              nearestHref={(date) =>
+              dayHref={(date) =>
                 bookingHref({
                   specialty: doctor.specialty.id,
                   service: service.id,
@@ -266,12 +267,12 @@ function DaySlots({
   day,
   href,
   nearest,
-  nearestHref,
+  dayHref,
 }: {
   day: AvailabilityDay;
   href: (startAt: string) => string;
   nearest: string[];
-  nearestHref: (date: string) => string;
+  dayHref: (date: string) => string;
 }) {
   const groups = new Map<string, AvailabilityDay["slots"]>();
   for (const slot of day.slots) {
@@ -286,15 +287,24 @@ function DaySlots({
       className="flex flex-col gap-4"
     >
       {groups.size === 0 ? (
-        <div className="flex flex-col gap-2 text-muted">
+        <div className="flex flex-col items-start gap-2 text-muted">
           <span>{TEXT.availability.noSlotsDay}</span>
+          {day.status === "FULL" ? (
+            <Link
+              href={dayHref(day.date)}
+              className={buttonClass({ variant: "outline", size: "sm" })}
+            >
+              <BellIcon size={16} />
+              {TEXT.waitlist.notify}
+            </Link>
+          ) : null}
           {nearest.length > 0 ? (
             <span className="flex flex-wrap items-center gap-2">
               {TEXT.availability.nearest}
               {nearest.map((date) => (
                 <Link
                   key={date}
-                  href={nearestHref(date)}
+                  href={dayHref(date)}
                   className="rounded-control border border-primary px-3 py-1.5 font-semibold text-primary-ink hover:bg-primary-soft"
                 >
                   {formatDayShort(date)}

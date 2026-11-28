@@ -10,6 +10,15 @@ export type ApiError = {
     clinic_phone?: string | null;
     alternatives?: { doctor_id: number; start_at: string; end_at: string }[];
     proposal_status?: string;
+    // P3: WAITLIST_NOT_NEEDED kèm khung còn trống; OFFER_EXPIRED kèm trạng thái lời mời
+    slots?: {
+      doctor_id: number;
+      doctor_name: string;
+      start_at: string;
+      end_at: string;
+      label: string;
+    }[];
+    offer_status?: string;
   };
 };
 
@@ -38,6 +47,12 @@ const MESSAGES: Record<string, string> = {
   AGENT_QUOTA_EXCEEDED: "Bạn đã dùng hết lượt trò chuyện với trợ lý hôm nay.",
   PROPOSAL_EXPIRED: "Đề xuất đã hết hạn nên chưa có gì thay đổi.",
   PROPOSAL_NOT_PENDING: "Đề xuất này đã được xử lý trước đó.",
+  // Phần mở rộng P3
+  WAITLIST_LIMIT: "Bạn đang có 3 lượt chờ. Hãy hủy một lượt chờ rồi đăng ký thêm.",
+  WAITLIST_NOT_NEEDED: "Vẫn còn khung trống phù hợp, bạn đặt lịch ngay được.",
+  OFFER_EXPIRED: "Lời mời đã hết hạn hoặc không còn hiệu lực. Bạn vẫn đang trong danh sách chờ.",
+  CHECKIN_CODE_INVALID: "Mã check-in không hợp lệ hoặc không phải của hôm nay.",
+  LINK_INVALID: "Liên kết không còn hiệu lực. Bạn đăng nhập để xem lịch hẹn hiện tại.",
   INTERNAL_ERROR: GENERIC_ERROR,
 };
 

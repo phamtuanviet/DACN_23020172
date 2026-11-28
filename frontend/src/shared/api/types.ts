@@ -46,3 +46,17 @@ export type AffectedAppointment = Schemas["AffectedOut"];
 export type Stats = Schemas["StatsOut"];
 export type DayStats = Schemas["DayStats"];
 export type DoctorStats = Schemas["DoctorStats"];
+// Phần mở rộng P3: danh sách chờ, check-in, xác nhận tham dự, nguy cơ vắng mặt
+export type WaitlistEntry = Schemas["WaitlistEntryOut"];
+export type WaitlistMine = Schemas["WaitlistMine"];
+export type WaitlistOffer = Schemas["OfferOut"];
+export type DayPart = Schemas["DayPart"];
+export type SlotOption = Schemas["SlotOption"];
+export type CheckinCode = Schemas["CheckinCodeOut"];
+export type CheckinLookup = Schemas["CheckinLookupOut"];
+export type QueuePlace = Schemas["QueueOut"];
+export type QueueDisplay = Schemas["DisplayOut"];
+export type AttendanceView = Schemas["AttendanceView"];
+export type NoShowRisk = Schemas["NoShowRisk"];
+export type RiskLevel = Schemas["RiskLevel"];
+export type ExtensionStats = Schemas["ExtensionStats"];

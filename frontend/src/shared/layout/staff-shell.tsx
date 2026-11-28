@@ -21,6 +21,7 @@ import {
   ListIcon,
   LogoutIcon,
   MenuIcon,
+  QrIcon,
   UsersIcon,
 } from "@/shared/ui/icons";
 import { Logo } from "@/shared/ui/logo";
@@ -34,6 +35,7 @@ const ICONS: Record<string, ComponentType<{ size?: number }>> = {
   "/admin/dashboard": ChartIcon,
   "/admin/appointments": ListIcon,
   [QUEUE_HREF]: FlagIcon,
+  "/admin/check-in": QrIcon,
   "/admin/catalog": GridIcon,
   "/admin/doctors": UsersIcon,
   "/admin/schedules": CalendarIcon,

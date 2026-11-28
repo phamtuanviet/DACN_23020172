@@ -1,4 +1,4 @@
-// Đếm ngược tới hạn của thẻ đề xuất: "09:41" (phút:giây), không âm.
+// Đếm ngược tới hạn (thẻ đề xuất của trợ lý, lời mời giữ chỗ): "09:41" (phút:giây), không âm.
 
 export function msLeft(expiresAt: string, now: number): number {
   return Math.max(0, new Date(expiresAt).getTime() - now);

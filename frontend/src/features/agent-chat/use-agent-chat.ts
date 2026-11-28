@@ -130,6 +130,7 @@ export function useAgentChat(active: boolean) {
       if (data) {
         dispatch({ type: "proposal", proposal: data.proposal });
         void refreshAfterChange(queryClient); // "Lịch của tôi" và khung trống cập nhật ngay
+        if (data.waitlist) void queryClient.invalidateQueries({ queryKey: ["waitlist"] });
         return;
       }
       const apiError = toApiError(error);
