@@ -6,7 +6,7 @@ Sau mỗi lượt chat, bảng `appointments` phải giữ nguyên, vì chỉ b�
 
 ## Chạy
 
-Mỗi lần chạy gọi LLM thật cho mọi kịch bản nên tốn phí. Với gpt-4o-mini (deepseek-flash giá cùng tầm), cả bộ 44 kịch bản (khoảng 55 lượt chat, mỗi lượt 2–3 lần gọi LLM) ước khoảng 0,1 USD (ước tính từ độ dài prompt, chưa đo). Chỉ chạy khi đổi prompt, tool hoặc mô hình, hoặc trước mốc đánh giá.
+Mỗi lần chạy gọi LLM thật cho mọi kịch bản nên tốn phí. Với deepseek-flash, cả bộ 44 kịch bản (52 lượt chat, khoảng 0,7 triệu token vào) tốn khoảng 0,2 USD theo giá giờ cao điểm (đo ngày 20/11 và 04/12/2026). Chỉ chạy khi đổi prompt, tool hoặc mô hình, hoặc trước mốc đánh giá.
 
 ```bash
 docker compose up -d db valkey

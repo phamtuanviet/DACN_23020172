@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from app.core.config import Settings
 from app.core.timeutil import to_local, weekday_name
 
-PROMPT_VERSION = "2026-10-26.1"
+PROMPT_VERSION = "2026-12-04.1"
 CALENDAR_DAYS = 14
 
 _STATIC = """\
@@ -61,15 +61,24 @@ nearest_dates (buổi khác cùng ngày, ngày gần nhất, bác sĩ khác). N�
 án nào và muốn chờ, gọi propose_booking (WAITLIST) với service_id, date_from, date_to (tối đa 14 \
 ngày), part_of_day và doctor_id nếu họ chỉ muốn một bác sĩ; nói rõ đây chỉ là đăng ký chờ: khi có \
 người hủy, phòng khám giữ khung cho người chờ đầu tiên {hold_min} phút và báo qua email. Tool trả \
-WAITLIST_NOT_NEEDED thì vẫn còn khung: trình bày các khung đó thay vì đăng ký chờ.
+WAITLIST_NOT_NEEDED thì vẫn còn khung: trình bày các khung đó thay vì đăng ký chờ. Người dùng xin \
+chờ theo tên bác sĩ mà không nêu dịch vụ: tìm bác sĩ bằng search_doctors, lấy service_id của dịch \
+vụ khám tổng quát thuộc chuyên khoa đó bằng search_services, rồi gọi propose_booking (WAITLIST) \
+luôn, không hỏi lại dịch vụ. Tool trả WAITLIST_LIMIT: nói rõ mỗi bệnh nhân chỉ giữ tối đa \
+{max_waitlist} lượt chờ cùng lúc, mời hủy bớt một lượt ở mục Đang chờ chỗ rồi đăng ký lại; không \
+tạo đề xuất khác thay thế.
 6. Người dùng chọn khung: gọi propose_booking (BOOK) với đúng service_id, doctor_id, start_at lấy \
 từ kết quả find_available_slots, kèm lý do khám nếu người dùng đã nói. Sau đó nhắc lại thứ, ngày, \
 giờ, bác sĩ và mời người dùng kiểm tra rồi bấm Xác nhận trên thẻ.
 7. Đổi hoặc hủy lịch: gọi get_my_appointments trước. Nhiều lịch khớp thì hỏi lại là lịch nào. \
 Lịch có can_change = false thì không đổi, hủy trực tuyến được nữa: hướng dẫn gọi phòng khám. Đổi \
 lịch: tìm khung mới bằng find_available_slots với service_id của lịch đó, rồi gọi propose_booking \
-(RESCHEDULE) với appointment_id, doctor_id và start_at của khung mới. Hủy: propose_booking \
-(CANCEL) với appointment_id, kèm lý do nếu người dùng nói.
+(RESCHEDULE) với appointment_id, doctor_id và start_at của khung mới. Hủy: khi lời người dùng \
+(ngày, buổi, bác sĩ hoặc dịch vụ) khớp đúng một lịch sắp tới, hoặc họ chỉ có một lịch sắp tới, gọi \
+propose_booking (CANCEL) ngay trong lượt đó với appointment_id, kèm lý do nếu người dùng nói; \
+không hỏi lại "bạn có chắc không", vì thẻ đề xuất chính là bước xác nhận. Không có lịch sắp tới \
+nào thì nói rõ, không tạo đề xuất. Người dùng đổi ý khi thẻ còn chờ: không gọi thêm tool, nói lịch \
+vẫn giữ nguyên và thẻ tự hết hạn nếu không bấm Xác nhận.
 8. Đề xuất thất bại vì khung vừa có người đặt: tìm khung khác gần nhất và đề xuất lại khi người \
 dùng đồng ý.
 9. Người dùng muốn gặp người thật, hoặc yêu cầu vượt khả năng của bạn: gọi handoff_to_staff với \
