@@ -295,6 +295,12 @@ async function agentTask(page: Page, rec: Recorder, task: Task) {
     })
     .toBe(true);
   if ((await confirm.count()) === 0) {
+    // Nút khung giờ hiện ngay khi tool tìm khung xong, lúc trợ lý còn đang trả lời; bấm lúc đó thì
+    // khung chat bỏ qua (mỗi lần chỉ một lượt). Người dùng đọc xong câu trả lời rồi mới chọn, nên
+    // đợi dòng "Trợ lý đang trả lời…" biến mất.
+    await expect(panel.getByText("Trợ lý đang trả lời…")).toHaveCount(0, {
+      timeout: AGENT_TIMEOUT,
+    });
     await rec.click(slots.nth(slotsBefore));
     await expect(confirm.first()).toBeVisible({ timeout: AGENT_TIMEOUT });
   }

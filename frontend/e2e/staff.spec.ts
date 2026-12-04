@@ -313,6 +313,15 @@ test("bác sĩ xem lịch ngày, tuần; đánh dấu đã đến, ghi chú, đ�
   await expect(page.getByText("Mỗi ô là 30 phút", { exact: false })).toBeVisible();
   const givenName = patient.name.split(" ").at(-1)!; // ô lưới tuần ghi "giờ + tên gọi"
   await expect(page.getByRole("link", { name: new RegExp(givenName) }).first()).toBeVisible();
+  // `next dev` (từ Next 16.4) vẽ huy hiệu Dev Tools ở góc dưới trái; ở 360 px nó đè lên tên bác sĩ
+  // cuối menu và chặn cú bấm. Bản build (staging, production) không có huy hiệu này.
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style");
+      style.textContent = "nextjs-portal { display: none !important; }";
+      document.head.append(style);
+    });
+  });
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/doctor/schedule");
   await expect(page.getByRole("listitem").filter({ hasText: patient.name })).toBeVisible();
