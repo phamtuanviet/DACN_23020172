@@ -48,7 +48,7 @@ services:
     ports: [ "80:80", "443:443" ]
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN}
-    labels: { dacn.secrets-hash: "${SECRETS_HASH_CADDY:-}" }
+    labels: { dacn.secrets-hash: "${SECRETS_HASH_CADDY:-}", dacn.config-hash: "${CADDYFILE_HASH:-}" }
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - next_static:/srv/next-static:ro

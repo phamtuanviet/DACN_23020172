@@ -53,6 +53,11 @@ SECRETS_HASH_CADDY=$(secrets_hash caddy)
 SECRETS_HASH_VALKEY=$(secrets_hash valkey)
 SECRETS_HASH_ALLOY=$(secrets_hash alloy)
 export SECRETS_HASH_APP SECRETS_HASH_CADDY SECRETS_HASH_VALKEY SECRETS_HASH_ALLOY
+# Caddyfile gắn vào container dạng một file. rsync thay file bằng file mới (inode khác), container
+# vẫn thấy bản cũ và `caddy reload` ở cuối nạp lại đúng bản cũ đó. Mã băm trên label buộc compose
+# tạo lại caddy khi Caddyfile đổi (gián đoạn khoảng một giây).
+CADDYFILE_HASH=$(sha256sum Caddyfile | cut -c1-16)
+export CADDYFILE_HASH
 
 log "Bản phát hành $RELEASE lên $SITE_DOMAIN"
 "${COMPOSE[@]}" pull --quiet
